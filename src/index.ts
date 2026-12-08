@@ -1,4 +1,4 @@
-import { createApp } from "./app";
+import { createApp } from "./createApp";
 import { config } from "./config";
 import { closeDb, getDb } from "./db/mongo";
 
