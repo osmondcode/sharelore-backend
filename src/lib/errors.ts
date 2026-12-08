@@ -26,6 +26,12 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     res.status(err.status).json({ error: err.message });
     return;
   }
+  // Database unreachable (wrong MONGODB_URI, Atlas IP access list, cluster paused): say so plainly in the logs.
+  if (err instanceof Error && (err.name.startsWith("Mongo") || err.message.includes("MONGODB_URI"))) {
+    console.error(`[database] ${err.name}: ${err.message}`);
+    res.status(503).json({ error: "Our database is unavailable right now. Please try again in a minute." });
+    return;
+  }
   console.error(err);
   res.status(500).json({ error: "Something went wrong on our side." });
 };
