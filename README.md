@@ -1,0 +1,77 @@
+# sharelore-backend
+
+API for **Sharelore**: the stock market, explained the way you learn. Lessons in five formats that adapt to each learner, a risk-comfort onboarding, and a practice mode with pretend money and real-world costs for Nigerian investors.
+
+Frontend: [osmondcode/sharelore-frontend](https://github.com/osmondcode/sharelore-frontend)
+
+**Stack:** Express 5, TypeScript, SQLite via Drizzle ORM + libSQL, Zod, JWT auth.
+
+## Run it locally
+
+You need Node.js 20 or newer.
+
+```bash
+cp .env.example .env
+npm install
+npm run dev
+```
+
+The API starts on http://localhost:4747. On first start it creates `sharelore.db`, sets up the tables and loads the starter lessons. There is no separate migration step.
+
+| Script | What it does |
+| --- | --- |
+| `npm run dev` | Start with auto-reload |
+| `npm run build` / `npm start` | Compile to `dist/` and run it |
+| `npm run typecheck` | Type-check only |
+| `npm run db:seed` | Reload lessons after editing `src/data/lessons.ts` |
+
+## What's built
+
+- **Accounts:** sign up, log in, JWT sessions (7 days).
+- **Onboarding:** a step-by-step welcome flow. Learners rank the formats they like, pick their experience level and goal, answer 6 risk-comfort questions (time horizon, emergency savings, reaction to a 20% drop, priorities, income, best/worst-year trade-off) and say what they might invest monthly and in which currency. They get a risk profile (Cautious, Balanced, Growth or Adventurous) on an animated gauge, with warnings when relevant (for example, no emergency fund yet). Questions and scoring live in `backend/src/data/risk.ts`. Learners can retake it from their profile.
+- **Adaptive formats:** each lesson opens in the learner's top format. Ranking = stated preference + 1.5 per format finished − 1 per format skipped (left after 3+ seconds without finishing). See `backend/src/services/adaptive.ts`.
+- **8 lessons:** what a stock is, fractional shares, exchange-rate costs, fees, dividends and the 30% US withholding tax, naira vs dollar stocks, bull vs bear case, investing small and steady. Content lives in `backend/src/data/lessons.ts`.
+- **Quizzes:** graded on the server (answers never reach the browser). 60% passes the lesson.
+- **Story format:** plays an uploaded video when a lesson has `videoUrl`, otherwise plays the storyboard as an animated reel.
+- **Practice mode:** every learner starts with ₦100,000 and $100 of pretend money. Converting money asks for the transaction PIN. Selling returns money (minus the 1.5% fee, which is never refunded). "Start afresh" sells everything and wipes history like a new account; it needs the learner's 4-digit transaction PIN (created the first time it's needed; 5 wrong tries locks it for 15 minutes) and then typing "start afresh" on a second warning. Convert naira to dollars at an app-style rate (with the hidden cost shown against the official rate), buy fractional shares with a 1.5% fee, sell, fast-forward time, and receive quarterly dividends after withholding tax (30% US, 10% NGX). Prices are a simulated random walk per learner, not live data. 35 companies to practise with (17 Nigerian on the NGX, 18 US) across banking, oil & gas, telecoms, consumer goods, tech and more. Learners switch between Nigeria and US, filter by industry and search, and open any company for its details, a 2-year price chart (simulated history runs back before day 0) and past dividends. Tune companies, starting prices and dividends in `backend/src/data/market.ts`.
+
+## Editing lessons
+
+1. Edit `backend/src/data/lessons.ts` (types are in `backend/src/types/content.ts`).
+2. Run `npm run db:seed` in `backend/`. Lessons are updated by `slug`, so progress is kept.
+
+To add a real video to a lesson, set `story.videoUrl` to the video's URL.
+
+## API
+
+All routes are under `/api`. Everything except auth and health needs `Authorization: Bearer <token>`.
+
+| Method | Route | What it does |
+| --- | --- | --- |
+| GET | `/health` | Health check |
+| POST | `/auth/signup` | `{ name, email, password }` → `{ token, user }` |
+| POST | `/auth/login` | `{ email, password }` → `{ token, user }` |
+| GET | `/auth/me` | Current user |
+| GET / PUT | `/preferences` | Learning preferences and the current format ranking |
+| GET | `/risk/questions` | Risk-comfort questions (scoring stays on the server) |
+| GET / PUT | `/risk` | The learner's risk profile; PUT `{ answers, monthlyBudget, currencyFocus }` |
+| GET | `/lessons` | All lessons with progress |
+| GET | `/lessons/:slug` | One lesson, formats ordered for this learner |
+| POST | `/lessons/:slug/events` | `{ format, action: opened\|completed\|skipped }` |
+| POST | `/lessons/:slug/quiz` | `{ answers: number[] }` → score and explanations |
+| POST | `/lessons/:slug/complete` | Mark a lesson complete |
+| GET | `/practice` | Wallet, prices, exchange rates, holdings, history |
+| GET | `/practice/companies/:symbol` | One company: details, 2 years of price history, past dividends, your shares and activity |
+| POST | `/practice/convert` | `{ direction: NGN_TO_USD\|USD_TO_NGN, amount, pin }` (needs the transaction PIN) |
+| POST | `/practice/buy` | `{ symbol, amount }` (amount in the stock's currency) |
+| POST | `/practice/sell` | `{ symbol, quantity? }` (omit quantity to sell all) |
+| POST | `/practice/advance` | `{ days }` (1–365) |
+| POST | `/practice/pin` | Create a 4-digit PIN `{ pin }`, or change it `{ pin, currentPin }` |
+| POST | `/practice/pin/verify` | `{ pin }`; first step of Start afresh |
+| POST | `/practice/reset` | Start afresh: `{ pin, confirmText: "start afresh" }` |
+
+## Deploying
+
+Set `NODE_ENV=production`, a long random `JWT_SECRET`, and `CORS_ORIGIN` to your frontend's URL. Build with `npm run build` and start with `npm start`. For a hosted database, point `DATABASE_URL` at a Turso (libSQL) database and set `DATABASE_AUTH_TOKEN`.
+
+Sharelore is for education only. It does not give financial advice or recommend specific investments.
