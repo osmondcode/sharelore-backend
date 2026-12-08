@@ -1,8 +1,10 @@
+import express from "express";
 import { createApp } from "./createApp";
 import { config } from "./config";
 import { closeDb, getDb } from "./db/mongo";
 
-const app = createApp();
+// Vercel picks the file that imports express as the server entry, so the import lives here.
+const app: express.Express = createApp();
 
 // Vercel imports this file and calls the app per request: it must not listen itself.
 export default app;
