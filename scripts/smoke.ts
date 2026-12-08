@@ -37,6 +37,22 @@ async function main() {
   const health = await call("GET", "/health");
   check("API is up and the database is connected", health.database === "connected");
 
+  // Guest preview (no account)
+  const preview = await call("GET", "/preview/lessons");
+  const free = preview.lessons.filter((l: any) => !l.locked);
+  check("Guests see the lesson list with free lessons unlocked", free.length === preview.freeLessons);
+  const firstFree = await call("GET", `/preview/lessons/${free[0].slug}`);
+  check("Guests can open a free lesson", firstFree.lesson.content.quiz.length > 0);
+  await call("POST", `/preview/lessons/${free[0].slug}/quiz`, { answers: firstFree.lesson.content.quiz.map(() => 0) });
+  const locked = preview.lessons.find((l: any) => l.locked);
+  if (locked) await call("GET", `/preview/lessons/${locked.slug}`, undefined, 403);
+  check("Guests can take a free quiz but locked lessons stay locked", true);
+  const market = await call("GET", "/preview/market");
+  await call("GET", `/preview/companies/${market.assets[0].symbol}`);
+  check("Guests can browse the market and company pages", market.assets.length > 30);
+  await call("POST", "/practice/buy", { symbol: market.assets[0].symbol, amount: 10 }, 401);
+  check("Guests can't trade", true);
+
   const signup = await call("POST", "/auth/signup", { name: "Smoke Test", email, password: "password123" }, 201);
   token = signup.token;
   check("Sign up", token && signup.user.onboarded === false);

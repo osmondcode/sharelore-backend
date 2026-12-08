@@ -9,11 +9,36 @@ const HISTORY_DAYS = 730; // two simulated years
 
 /** Everything the company page needs: details, price history, dividends and the learner's own position. */
 export async function companyDetail(userId: string, symbol: string) {
+  const wallet = await getOrCreateWallet(userId);
+  const view = companyView(symbol, wallet._id, wallet.simDay);
+  const { asset, price } = view;
+
+  const { holdings, trades: tradeDocs } = await collections();
+  const [holding, ownTrades] = await Promise.all([
+    holdings.findOne({ walletId: wallet._id, symbol: asset.symbol }),
+    tradeDocs.find({ walletId: wallet._id, symbol: asset.symbol }).sort({ createdAt: -1 }).limit(30).toArray(),
+  ]);
+
+  return {
+    ...view,
+    position:
+      holding && holding.quantity > 1e-9
+        ? {
+            quantity: holding.quantity,
+            avgCost: holding.avgCost,
+            value: holding.quantity * price,
+            gain: holding.quantity * (price - holding.avgCost),
+            gainPct: ((price - holding.avgCost) / holding.avgCost) * 100,
+          }
+        : null,
+    trades: ownTrades.map(publicTrade),
+  };
+}
+
+/** The public part of a company page: no wallet needed, so guests can see it too. */
+export function companyView(symbol: string, seed: string, today: number) {
   const asset = findAsset(symbol);
   if (!asset) throw new HttpError(404, `Unknown company: ${symbol}`);
-  const wallet = await getOrCreateWallet(userId);
-  const seed = wallet._id;
-  const today = wallet.simDay;
 
   const history = priceSeries(asset, seed, today - HISTORY_DAYS, today);
   const priceOn = (day: number) => history.find((p) => p.day === day)?.price ?? history[0].price;
@@ -31,13 +56,6 @@ export async function companyDetail(userId: string, symbol: string) {
           .reverse()
       : [];
   const nextDividendDay = asset.dividendYield > 0 ? Math.ceil((today + 1) / every) * every : null;
-
-  const { holdings, trades: tradeDocs } = await collections();
-  const [holding, ownTrades] = await Promise.all([
-    holdings.findOne({ walletId: wallet._id, symbol: asset.symbol }),
-    tradeDocs.find({ walletId: wallet._id, symbol: asset.symbol }).sort({ createdAt: -1 }).limit(30).toArray(),
-  ]);
-  const trades = ownTrades.map(publicTrade);
 
   const volatility = asset.volatility < 0.22 ? "Low" : asset.volatility < 0.38 ? "Medium" : "High";
   const fx = fxAt(seed, today);
@@ -68,16 +86,5 @@ export async function companyDetail(userId: string, symbol: string) {
     history: history.map((p) => ({ day: p.day, price: p.price })),
     dividends,
     nextDividendDay,
-    position:
-      holding && holding.quantity > 1e-9
-        ? {
-            quantity: holding.quantity,
-            avgCost: holding.avgCost,
-            value: holding.quantity * price,
-            gain: holding.quantity * (price - holding.avgCost),
-            gainPct: ((price - holding.avgCost) / holding.avgCost) * 100,
-          }
-        : null,
-    trades,
   };
 }

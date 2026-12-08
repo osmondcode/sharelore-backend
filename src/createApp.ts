@@ -7,6 +7,7 @@ import { authRouter } from "./routes/auth";
 import { lessonsRouter } from "./routes/lessons";
 import { practiceRouter } from "./routes/practice";
 import { preferencesRouter } from "./routes/preferences";
+import { previewRouter } from "./routes/preview";
 import { riskRouter } from "./routes/risk";
 
 export function createApp() {
@@ -30,6 +31,7 @@ export function createApp() {
     next();
   });
 
+  app.use("/api/preview", previewRouter);
   app.use("/api/auth", authRouter);
   app.use("/api/preferences", preferencesRouter);
   app.use("/api/lessons", lessonsRouter);
