@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import { Router } from "express";
 import { z } from "zod";
+import { config } from "../config";
 import { collections, newId } from "../db/mongo";
 import { HttpError } from "../lib/errors";
 import { requireAuth, signToken, userIdOf } from "../middleware/auth";
@@ -36,6 +37,7 @@ async function publicUser(userId: string) {
     name: user.name,
     email: user.email,
     createdAt: user.createdAt,
+    isAdmin: config.adminEmails.includes(user.email.toLowerCase()),
     // Onboarding covers both how they learn and their risk comfort.
     onboarded: Boolean(pref && risk),
     risk: risk ? { profile: risk.profile, label: risk.label, percent: risk.percent } : null,
@@ -102,6 +104,7 @@ authRouter.delete("/me", requireAuth, async (req, res) => {
     c.events.deleteMany({ userId }),
     c.risk.deleteMany({ userId }),
     c.pins.deleteMany({ userId }),
+    c.feedback.deleteMany({ userId }),
   ]);
   await c.users.deleteOne({ _id: userId });
   res.json({ ok: true });

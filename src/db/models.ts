@@ -119,3 +119,22 @@ export type PinDoc = {
 export function publicTrade({ _id, ...rest }: TradeDoc) {
   return { id: _id, ...rest };
 }
+
+/** App ratings, reviews, suggestions and problem reports. One review per user (editable). */
+export type FeedbackKind = "review" | "suggestion" | "problem";
+export type FeedbackDoc = {
+  _id: string;
+  kind: FeedbackKind;
+  /** null for guests (they can suggest or report, not rate) */
+  userId: string | null;
+  name: string | null;
+  /** Guests can leave an email so we can reply */
+  email: string | null;
+  rating: number | null;
+  message: string;
+  category: string | null;
+  page: string | null;
+  status: "new" | "seen" | "done";
+  createdAt: Date;
+  updatedAt: Date;
+};

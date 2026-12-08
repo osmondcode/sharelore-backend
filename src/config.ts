@@ -16,6 +16,11 @@ export const config = {
   // A dev-only fallback keeps first run easy; production must set its own.
   jwtSecret: required("JWT_SECRET", isProd ? undefined : "dev-only-secret-change-me"),
   jwtExpiresIn: "7d" as const,
+  /** Comma-separated emails that can read feedback at /admin/feedback */
+  adminEmails: (process.env.ADMIN_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean),
   corsOrigins: (process.env.CORS_ORIGIN ?? "http://localhost:5747")
     .split(",")
     .map((o) => o.trim())

@@ -25,6 +25,20 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   }
 }
 
+/** Like requireAuth, but guests are allowed through (res.locals.userId stays unset). */
+export function optionalAuth(req: Request, res: Response, next: NextFunction) {
+  const header = req.headers.authorization ?? "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : null;
+  if (token) {
+    try {
+      res.locals.userId = (jwt.verify(token, config.jwtSecret) as TokenPayload).sub;
+    } catch {
+      /* expired or bad token: treat as a guest */
+    }
+  }
+  next();
+}
+
 export function userIdOf(res: Response): string {
   const id = res.locals.userId as string | undefined;
   if (!id) throw new HttpError(401, "Please log in.");

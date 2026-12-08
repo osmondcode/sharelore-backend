@@ -6,6 +6,7 @@ import type {
   HoldingDoc,
   LessonDoc,
   PinDoc,
+  FeedbackDoc,
   PreferenceDoc,
   ProgressDoc,
   RiskProfileDoc,
@@ -63,6 +64,7 @@ export async function collections() {
     trades: db.collection<TradeDoc>("practice_trades"),
     risk: db.collection<RiskProfileDoc>("risk_profiles"),
     pins: db.collection<PinDoc>("practice_pins"),
+    feedback: db.collection<FeedbackDoc>("feedback"),
   };
 }
 
@@ -80,6 +82,8 @@ async function ensureIndexes(db: Db) {
     db.collection("practice_trades").createIndex({ walletId: 1, symbol: 1 }),
     db.collection("risk_profiles").createIndex({ userId: 1 }, { unique: true }),
     db.collection("practice_pins").createIndex({ userId: 1 }, { unique: true }),
+    db.collection("feedback").createIndex({ kind: 1, createdAt: -1 }),
+    db.collection("feedback").createIndex({ userId: 1, kind: 1 }),
   ]);
 }
 

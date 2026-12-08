@@ -53,6 +53,10 @@ async function main() {
   await call("POST", "/practice/buy", { symbol: market.assets[0].symbol, amount: 10 }, 401);
   check("Guests can't trade", true);
 
+  await call("POST", "/feedback", { kind: "suggestion", message: "Smoke test: please add more lessons", email: "" }, 201);
+  await call("POST", "/feedback", { kind: "review", rating: 5 }, 401);
+  check("Guests can send suggestions but can't rate", true);
+
   const signup = await call("POST", "/auth/signup", { name: "Smoke Test", email, password: "password123" }, 201);
   token = signup.token;
   check("Sign up", token && signup.user.onboarded === false);
@@ -100,6 +104,14 @@ async function main() {
 
   await call("DELETE", "/risk");
   check("Retake clears onboarding", (await call("GET", "/auth/me")).user.onboarded === false);
+
+  await call("POST", "/feedback", { kind: "review", rating: 4, message: "Smoke test review" }, 201);
+  await call("POST", "/feedback", { kind: "review", rating: 5, message: "Changed my mind" }, 201);
+  const mine = await call("GET", "/feedback/mine");
+  check("Rating and review saved, and editing replaces it", mine.review.rating === 5);
+  await call("POST", "/feedback", { kind: "problem", message: "Smoke test problem report", category: "Lessons" }, 201);
+  await call("GET", "/feedback/admin", undefined, 403);
+  check("Problem reports work; feedback admin is locked to admins", true);
 
   await call("DELETE", "/auth/me", { password: "password123", confirmText: "nope" }, 400);
   await call("DELETE", "/auth/me", { password: "password123", confirmText: "delete my account" });
