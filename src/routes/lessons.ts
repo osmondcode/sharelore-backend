@@ -1,8 +1,6 @@
-import { and, asc, eq } from "drizzle-orm";
 import { Router } from "express";
 import { z } from "zod";
-import { db } from "../db/client";
-import { formatEvents, lessonProgress, lessons } from "../db/schema";
+import { collections, newId } from "../db/mongo";
 import { HttpError } from "../lib/errors";
 import { requireAuth, userIdOf } from "../middleware/auth";
 import { rankFormats } from "../services/adaptive";
@@ -14,22 +12,16 @@ lessonsRouter.use(requireAuth);
 const PASS_MARK = 60;
 
 async function findLesson(slug: string) {
-  const [lesson] = await db.select().from(lessons).where(eq(lessons.slug, slug));
+  const { lessons } = await collections();
+  const lesson = await lessons.findOne({ slug });
   if (!lesson) throw new HttpError(404, "Lesson not found.");
-  return lesson;
-}
-
-async function progressFor(userId: string, lessonId: string) {
-  const [row] = await db
-    .select()
-    .from(lessonProgress)
-    .where(and(eq(lessonProgress.userId, userId), eq(lessonProgress.lessonId, lessonId)));
-  return row;
+  return { ...lesson, content: lesson.content as LessonContent };
 }
 
 /** Marks a lesson complete. With a quiz score, only a pass completes it; the best score is kept. */
 async function recordProgress(userId: string, lessonId: string, quizScore?: number) {
-  const existing = await progressFor(userId, lessonId);
+  const { progress } = await collections();
+  const existing = await progress.findOne({ userId, lessonId });
   const bestScore =
     quizScore === undefined ? (existing?.quizScore ?? null) : Math.max(quizScore, existing?.quizScore ?? 0);
   const completed = Boolean(existing?.completed) || quizScore === undefined || quizScore >= PASS_MARK;
@@ -40,19 +32,24 @@ async function recordProgress(userId: string, lessonId: string, quizScore?: numb
     completedAt: existing?.completedAt ?? (completed ? now : null),
     updatedAt: now,
   };
-  await db
-    .insert(lessonProgress)
-    .values({ userId, lessonId, ...data })
-    .onConflictDoUpdate({ target: [lessonProgress.userId, lessonProgress.lessonId], set: data });
+  await progress.updateOne({ userId, lessonId }, { $set: data, $setOnInsert: { _id: newId() } }, { upsert: true });
   return data;
+}
+
+async function logEvent(userId: string, lessonId: string, format: string, action: string) {
+  const { events } = await collections();
+  await events.insertOne({ _id: newId(), userId, lessonId, format, action, createdAt: new Date() });
 }
 
 /** All lessons with this learner's progress. */
 lessonsRouter.get("/", async (_req, res) => {
   const userId = userIdOf(res);
-  const all = await db.select().from(lessons).orderBy(asc(lessons.position));
-  const progress = await db.select().from(lessonProgress).where(eq(lessonProgress.userId, userId));
-  const byLesson = new Map(progress.map((p) => [p.lessonId, p]));
+  const { lessons, progress } = await collections();
+  const [all, mine] = await Promise.all([
+    lessons.find({}, { projection: { content: 0 } }).sort({ position: 1 }).toArray(),
+    progress.find({ userId }).toArray(),
+  ]);
+  const byLesson = new Map(mine.map((p) => [p.lessonId, p]));
   res.json({
     lessons: all.map((l) => ({
       slug: l.slug,
@@ -61,8 +58,8 @@ lessonsRouter.get("/", async (_req, res) => {
       summary: l.summary,
       minutes: l.minutes,
       level: l.level,
-      completed: byLesson.get(l.id)?.completed ?? false,
-      quizScore: byLesson.get(l.id)?.quizScore ?? null,
+      completed: byLesson.get(l._id)?.completed ?? false,
+      quizScore: byLesson.get(l._id)?.quizScore ?? null,
     })),
   });
 });
@@ -71,13 +68,12 @@ lessonsRouter.get("/", async (_req, res) => {
 lessonsRouter.get("/:slug", async (req, res) => {
   const userId = userIdOf(res);
   const lesson = await findLesson(req.params.slug);
-  const content = JSON.parse(lesson.content) as LessonContent;
-  const ranking = await rankFormats(userId);
-  const progress = await progressFor(userId, lesson.id);
-  const siblings = await db
-    .select({ slug: lessons.slug, title: lessons.title })
-    .from(lessons)
-    .orderBy(asc(lessons.position));
+  const { lessons, progress } = await collections();
+  const [ranking, mine, siblings] = await Promise.all([
+    rankFormats(userId),
+    progress.findOne({ userId, lessonId: lesson._id }),
+    lessons.find({}, { projection: { slug: 1, title: 1, _id: 0 } }).sort({ position: 1 }).toArray(),
+  ]);
   const index = siblings.findIndex((s) => s.slug === lesson.slug);
 
   res.json({
@@ -89,12 +85,12 @@ lessonsRouter.get("/:slug", async (req, res) => {
       minutes: lesson.minutes,
       level: lesson.level,
       content: {
-        ...content,
-        quiz: content.quiz.map(({ question, options }) => ({ question, options })),
+        ...lesson.content,
+        quiz: lesson.content.quiz.map(({ question, options }) => ({ question, options })),
       },
     },
     formatOrder: ranking.map((r) => r.format),
-    progress: { completed: progress?.completed ?? false, quizScore: progress?.quizScore ?? null },
+    progress: { completed: mine?.completed ?? false, quizScore: mine?.quizScore ?? null },
     prev: siblings[index - 1] ?? null,
     next: siblings[index + 1] ?? null,
   });
@@ -109,7 +105,7 @@ lessonsRouter.post("/:slug/events", async (req, res) => {
   const userId = userIdOf(res);
   const lesson = await findLesson(req.params.slug);
   const body = eventSchema.parse(req.body);
-  await db.insert(formatEvents).values({ userId, lessonId: lesson.id, ...body });
+  await logEvent(userId, lesson._id, body.format, body.action);
   res.status(201).json({ ok: true });
 });
 
@@ -119,7 +115,7 @@ const quizSchema = z.object({ answers: z.array(z.number().int().min(0)) });
 lessonsRouter.post("/:slug/quiz", async (req, res) => {
   const userId = userIdOf(res);
   const lesson = await findLesson(req.params.slug);
-  const { quiz } = JSON.parse(lesson.content) as LessonContent;
+  const { quiz } = lesson.content;
   const { answers } = quizSchema.parse(req.body);
   if (answers.length !== quiz.length) throw new HttpError(400, `Answer all ${quiz.length} questions.`);
 
@@ -129,8 +125,8 @@ lessonsRouter.post("/:slug/quiz", async (req, res) => {
     explanation: q.explanation,
   }));
   const score = Math.round((results.filter((r) => r.correct).length / quiz.length) * 100);
-  const progress = await recordProgress(userId, lesson.id, score);
-  await db.insert(formatEvents).values({ userId, lessonId: lesson.id, format: "quiz", action: "completed" });
+  const progress = await recordProgress(userId, lesson._id, score);
+  await logEvent(userId, lesson._id, "quiz", "completed");
 
   res.json({ score, passed: score >= PASS_MARK, passMark: PASS_MARK, results, completed: progress.completed });
 });
@@ -138,6 +134,6 @@ lessonsRouter.post("/:slug/quiz", async (req, res) => {
 lessonsRouter.post("/:slug/complete", async (req, res) => {
   const userId = userIdOf(res);
   const lesson = await findLesson(req.params.slug);
-  const progress = await recordProgress(userId, lesson.id);
+  const progress = await recordProgress(userId, lesson._id);
   res.json({ completed: progress.completed });
 });

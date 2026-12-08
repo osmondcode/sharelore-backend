@@ -1,8 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { BUDGETS, CURRENCY_FOCUS, RISK_QUESTIONS, scoreRisk } from "../data/risk";
-import { db } from "../db/client";
-import { riskProfiles } from "../db/schema";
+import { collections, newId } from "../db/mongo";
 import { HttpError } from "../lib/errors";
 import { requireAuth, userIdOf } from "../middleware/auth";
 import { getRiskProfile } from "../services/risk";
@@ -39,18 +38,32 @@ riskRouter.put("/", async (req, res) => {
     throw new HttpError(400, `Answer all ${RISK_QUESTIONS.length} questions.`);
   }
   const { score, percent, profile } = scoreRisk(body.answers);
-  const data = {
-    answers: JSON.stringify(body.answers),
-    score,
-    percent,
-    profile,
-    monthlyBudget: body.monthlyBudget,
-    currencyFocus: body.currencyFocus,
-    updatedAt: new Date(),
-  };
-  await db
-    .insert(riskProfiles)
-    .values({ userId, ...data })
-    .onConflictDoUpdate({ target: riskProfiles.userId, set: data });
+  const { risk } = await collections();
+  await risk.updateOne(
+    { userId },
+    {
+      $set: {
+        answers: body.answers,
+        score,
+        percent,
+        profile,
+        monthlyBudget: body.monthlyBudget,
+        currencyFocus: body.currencyFocus,
+        updatedAt: new Date(),
+      },
+      $setOnInsert: { _id: newId() },
+    },
+    { upsert: true },
+  );
   res.json({ risk: await getRiskProfile(userId) });
+});
+
+/**
+ * Starting a retake clears the current profile. Until the learner finishes the
+ * questions again they count as not onboarded and are sent back to onboarding.
+ */
+riskRouter.delete("/", async (_req, res) => {
+  const { risk } = await collections();
+  await risk.deleteOne({ userId: userIdOf(res) });
+  res.json({ ok: true });
 });

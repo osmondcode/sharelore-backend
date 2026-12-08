@@ -1,71 +1,92 @@
-import { and, desc, eq, sql } from "drizzle-orm";
 import { ASSETS, MARKET, findAsset, type Asset, type Currency } from "../data/market";
-import { db } from "../db/client";
-import { holdings, practiceTrades, practiceWallets, type PracticeWallet } from "../db/schema";
+import { type TradeDoc, type WalletDoc, publicTrade } from "../db/models";
+import { collections, newId } from "../db/mongo";
 import { HttpError } from "../lib/errors";
 import { fxAt, priceOf, pricesAt } from "./simulation";
 
 const EPSILON = 1e-9;
 const round = (n: number, dp = 2) => Math.round(n * 10 ** dp) / 10 ** dp;
 const symbolOf = (c: Currency) => (c === "USD" ? "$" : "₦");
+const balanceKey = (c: Currency) => (c === "USD" ? "usdBalance" : "ngnBalance");
 
 /** The wallet id seeds the simulation, so each learner gets their own market story. */
-const seedOf = (wallet: PracticeWallet) => wallet.id;
+const seedOf = (wallet: WalletDoc) => wallet._id;
 
 /** What a fresh wallet is worth in naira, at the day-0 official rate. */
 const STARTING_VALUE_NGN = MARKET.startingNgn + MARKET.startingUsd * MARKET.officialRate;
 
-export async function getOrCreateWallet(userId: string): Promise<PracticeWallet> {
-  const [existing] = await db.select().from(practiceWallets).where(eq(practiceWallets.userId, userId));
-  if (existing) return upgradeUntouchedLegacyWallet(existing);
-  const [created] = await db
-    .insert(practiceWallets)
-    .values({
-      userId,
-      ngnBalance: MARKET.startingNgn,
-      usdBalance: MARKET.startingUsd,
-      startingValueNgn: STARTING_VALUE_NGN,
-    })
-    .onConflictDoNothing()
-    .returning();
-  if (created) return created;
-  const [raced] = await db.select().from(practiceWallets).where(eq(practiceWallets.userId, userId));
-  return raced;
+type NewTrade = Omit<TradeDoc, "_id" | "createdAt" | "fee" | "symbol" | "price" | "quantity" | "fxRate" | "note"> &
+  Partial<Pick<TradeDoc, "fee" | "symbol" | "price" | "quantity" | "fxRate" | "note">>;
+
+async function recordTrade(trade: NewTrade) {
+  const { trades } = await collections();
+  await trades.insertOne({
+    _id: newId(),
+    fee: 0,
+    symbol: null,
+    price: null,
+    quantity: null,
+    fxRate: null,
+    note: null,
+    ...trade,
+    createdAt: new Date(),
+  });
+}
+
+export async function getOrCreateWallet(userId: string): Promise<WalletDoc> {
+  const { wallets } = await collections();
+  const existing = await wallets.findOne({ userId });
+  if (existing) return existing;
+  const fresh: WalletDoc = {
+    _id: newId(),
+    userId,
+    ngnBalance: MARKET.startingNgn,
+    usdBalance: MARKET.startingUsd,
+    simDay: 0,
+    startingValueNgn: STARTING_VALUE_NGN,
+    createdAt: new Date(),
+  };
+  try {
+    await wallets.insertOne(fresh);
+    return fresh;
+  } catch (err) {
+    // Two requests created a wallet at the same moment: use the one that won.
+    if ((err as { code?: number }).code === 11000) {
+      const raced = await wallets.findOne({ userId });
+      if (raced) return raced;
+    }
+    throw err;
+  }
 }
 
 /**
- * Wallets made before the starting balance changed (₦60,000 only) get the new
- * $100 + ₦100,000, but only if the learner hasn't used them yet.
+ * Takes money out of the wallet only if there's enough, in one atomic step,
+ * so two quick taps can't spend the same naira twice.
  */
-async function upgradeUntouchedLegacyWallet(wallet: PracticeWallet): Promise<PracticeWallet> {
-  const untouched =
-    wallet.simDay === 0 && wallet.ngnBalance === MARKET.legacyStartingNgn && wallet.usdBalance === 0;
-  if (!untouched) return wallet;
-  const [anyTrade] = await db
-    .select({ id: practiceTrades.id })
-    .from(practiceTrades)
-    .where(eq(practiceTrades.walletId, wallet.id))
-    .limit(1);
-  if (anyTrade) return wallet;
-  const [upgraded] = await db
-    .update(practiceWallets)
-    .set({ ngnBalance: MARKET.startingNgn, usdBalance: MARKET.startingUsd, startingValueNgn: STARTING_VALUE_NGN })
-    .where(eq(practiceWallets.id, wallet.id))
-    .returning();
-  return upgraded;
+async function spend(wallet: WalletDoc, currency: Currency, amount: number, message: string) {
+  const { wallets } = await collections();
+  const key = balanceKey(currency);
+  const res = await wallets.updateOne(
+    { _id: wallet._id, [key]: { $gte: amount - EPSILON } },
+    { $inc: { [key]: -amount } },
+  );
+  if (res.modifiedCount === 0) throw new HttpError(400, message);
+}
+
+async function credit(wallet: WalletDoc, currency: Currency, amount: number) {
+  const { wallets } = await collections();
+  await wallets.updateOne({ _id: wallet._id }, { $inc: { [balanceKey(currency)]: amount } });
 }
 
 /** A wallet counts as used once it has any history, holdings or simulated time. */
-async function isTouched(wallet: PracticeWallet) {
+async function isTouched(wallet: WalletDoc) {
   if (wallet.simDay > 0) return true;
-  const [trade] = await db
-    .select({ id: practiceTrades.id })
-    .from(practiceTrades)
-    .where(eq(practiceTrades.walletId, wallet.id))
-    .limit(1);
-  if (trade) return true;
-  const [holding] = await db.select({ id: holdings.id }).from(holdings).where(eq(holdings.walletId, wallet.id)).limit(1);
-  return Boolean(holding);
+  const { trades, holdings } = await collections();
+  const [trade, holding] = await Promise.all([
+    trades.findOne({ walletId: wallet._id }, { projection: { _id: 1 } }),
+    holdings.findOne({ walletId: wallet._id }, { projection: { _id: 1 } }),
+  ]);
+  return Boolean(trade || holding);
 }
 
 function requireAsset(symbol: string): Asset {
@@ -74,32 +95,16 @@ function requireAsset(symbol: string): Asset {
   return asset;
 }
 
-/** Adds (or subtracts, with a negative delta) money in one currency. */
-function balanceChange(currency: Currency, delta: number) {
-  return currency === "USD"
-    ? { usdBalance: sql`${practiceWallets.usdBalance} + ${delta}` }
-    : { ngnBalance: sql`${practiceWallets.ngnBalance} + ${delta}` };
-}
-
-async function findHolding(walletId: string, symbol: string) {
-  const [row] = await db
-    .select()
-    .from(holdings)
-    .where(and(eq(holdings.walletId, walletId), eq(holdings.symbol, symbol)));
-  return row;
-}
-
 /** Everything the practice screen needs in one response. */
 export async function snapshot(userId: string) {
   const wallet = await getOrCreateWallet(userId);
   const seed = seedOf(wallet);
-  const owned = await db.select().from(holdings).where(eq(holdings.walletId, wallet.id));
-  const trades = await db
-    .select()
-    .from(practiceTrades)
-    .where(eq(practiceTrades.walletId, wallet.id))
-    .orderBy(desc(practiceTrades.createdAt), desc(practiceTrades.simDay))
-    .limit(30);
+  const { holdings, trades } = await collections();
+  const [owned, recent, tradeCount] = await Promise.all([
+    holdings.find({ walletId: wallet._id }).toArray(),
+    trades.find({ walletId: wallet._id }).sort({ createdAt: -1, simDay: -1 }).limit(30).toArray(),
+    trades.countDocuments({ walletId: wallet._id }),
+  ]);
 
   const prices = pricesAt(seed, wallet.simDay);
   const startPrices = pricesAt(seed, 0);
@@ -130,10 +135,6 @@ export async function snapshot(userId: string) {
 
   const holdingsNgn = valued.reduce((sum, h) => sum + h.valueNgn, 0);
   const totalNgn = wallet.ngnBalance + wallet.usdBalance * fx.official + holdingsNgn;
-  const [{ tradeCount }] = await db
-    .select({ tradeCount: sql<number>`count(*)` })
-    .from(practiceTrades)
-    .where(eq(practiceTrades.walletId, wallet.id));
 
   return {
     wallet: {
@@ -143,7 +144,7 @@ export async function snapshot(userId: string) {
       startingNgn: MARKET.startingNgn,
       startingUsd: MARKET.startingUsd,
       startingValueNgn: wallet.startingValueNgn,
-      tradeCount: Number(tradeCount),
+      tradeCount,
     },
     fx,
     totals: {
@@ -172,7 +173,7 @@ export async function snapshot(userId: string) {
       minTrade: MARKET.minTrade,
       appBuyUsdPremium: MARKET.appBuyUsdPremium,
     },
-    trades,
+    trades: recent.map(publicTrade),
   };
 }
 
@@ -181,36 +182,24 @@ export async function convert(userId: string, direction: "NGN_TO_USD" | "USD_TO_
   const fx = fxAt(seedOf(wallet), wallet.simDay);
   const from: Currency = direction === "NGN_TO_USD" ? "NGN" : "USD";
   const to: Currency = from === "NGN" ? "USD" : "NGN";
-  const balance = from === "NGN" ? wallet.ngnBalance : wallet.usdBalance;
 
   if (amount < MARKET.minTrade[from]) throw new HttpError(400, `Convert at least ${symbolOf(from)}${MARKET.minTrade[from]}.`);
-  if (amount > balance + EPSILON) {
-    throw new HttpError(400, `Not enough ${from === "NGN" ? "naira" : "dollars"} in your practice wallet.`);
-  }
 
   const rate = from === "NGN" ? fx.appBuyUsd : fx.appSellUsd;
   const received = from === "NGN" ? amount / rate : amount * rate;
   const atOfficial = from === "NGN" ? amount / fx.official : amount * fx.official;
 
-  await db.transaction(async (tx) => {
-    await tx
-      .update(practiceWallets)
-      .set(
-        from === "NGN"
-          ? { ngnBalance: sql`${practiceWallets.ngnBalance} - ${amount}`, usdBalance: sql`${practiceWallets.usdBalance} + ${received}` }
-          : { usdBalance: sql`${practiceWallets.usdBalance} - ${amount}`, ngnBalance: sql`${practiceWallets.ngnBalance} + ${received}` },
-      )
-      .where(eq(practiceWallets.id, wallet.id));
-    await tx.insert(practiceTrades).values({
-      walletId: wallet.id,
-      type: "convert",
-      currency: from,
-      amount,
-      fxRate: rate,
-      quantity: received,
-      simDay: wallet.simDay,
-      note: `Got ${symbolOf(to)}${round(received)}; at the official rate it would be ${symbolOf(to)}${round(atOfficial)}`,
-    });
+  await spend(wallet, from, amount, `Not enough ${from === "NGN" ? "naira" : "dollars"} in your practice wallet.`);
+  await credit(wallet, to, received);
+  await recordTrade({
+    walletId: wallet._id,
+    type: "convert",
+    currency: from,
+    amount,
+    fxRate: rate,
+    quantity: received,
+    simDay: wallet.simDay,
+    note: `Got ${symbolOf(to)}${round(received)}; at the official rate it would be ${symbolOf(to)}${round(atOfficial)}`,
   });
 
   return { received, currency: to, rate, official: fx.official, hiddenCost: atOfficial - received };
@@ -220,43 +209,42 @@ export async function convert(userId: string, direction: "NGN_TO_USD" | "USD_TO_
 export async function buy(userId: string, symbol: string, amount: number) {
   const asset = requireAsset(symbol);
   const wallet = await getOrCreateWallet(userId);
-  const balance = asset.currency === "USD" ? wallet.usdBalance : wallet.ngnBalance;
   const min = MARKET.minTrade[asset.currency];
   if (amount < min) throw new HttpError(400, `The minimum is ${symbolOf(asset.currency)}${min}.`);
-  if (amount > balance + EPSILON) {
-    throw new HttpError(
-      400,
-      asset.currency === "USD"
-        ? "Not enough dollars. Convert some naira to dollars first."
-        : "Not enough naira in your practice wallet.",
-    );
-  }
 
   const price = priceOf(asset, seedOf(wallet), wallet.simDay);
   const fee = amount * MARKET.tradeFee;
   const quantity = (amount - fee) / price;
-  const existing = await findHolding(wallet.id, asset.symbol);
+
+  await spend(
+    wallet,
+    asset.currency,
+    amount,
+    asset.currency === "USD"
+      ? "Not enough dollars. Convert some naira to dollars first."
+      : "Not enough naira in your practice wallet.",
+  );
+
+  const { holdings } = await collections();
+  const existing = await holdings.findOne({ walletId: wallet._id, symbol: asset.symbol });
   const newQty = (existing?.quantity ?? 0) + quantity;
   // Average cost includes fees, so the gain shown is what you'd really have made.
   const newAvg = ((existing?.quantity ?? 0) * (existing?.avgCost ?? 0) + amount) / newQty;
-
-  await db.transaction(async (tx) => {
-    await tx.update(practiceWallets).set(balanceChange(asset.currency, -amount)).where(eq(practiceWallets.id, wallet.id));
-    await tx
-      .insert(holdings)
-      .values({ walletId: wallet.id, symbol: asset.symbol, quantity, avgCost: newAvg })
-      .onConflictDoUpdate({ target: [holdings.walletId, holdings.symbol], set: { quantity: newQty, avgCost: newAvg } });
-    await tx.insert(practiceTrades).values({
-      walletId: wallet.id,
-      type: "buy",
-      symbol: asset.symbol,
-      currency: asset.currency,
-      amount,
-      fee,
-      price,
-      quantity,
-      simDay: wallet.simDay,
-    });
+  await holdings.updateOne(
+    { walletId: wallet._id, symbol: asset.symbol },
+    { $set: { quantity: newQty, avgCost: newAvg }, $setOnInsert: { _id: newId() } },
+    { upsert: true },
+  );
+  await recordTrade({
+    walletId: wallet._id,
+    type: "buy",
+    symbol: asset.symbol,
+    currency: asset.currency,
+    amount,
+    fee,
+    price,
+    quantity,
+    simDay: wallet.simDay,
   });
 
   return { symbol: asset.symbol, quantity, price, fee, invested: amount - fee, currency: asset.currency };
@@ -266,36 +254,38 @@ export async function buy(userId: string, symbol: string, amount: number) {
 export async function sell(userId: string, symbol: string, quantity?: number) {
   const asset = requireAsset(symbol);
   const wallet = await getOrCreateWallet(userId);
-  const holding = await findHolding(wallet.id, asset.symbol);
+  const { holdings } = await collections();
+  const holding = await holdings.findOne({ walletId: wallet._id, symbol: asset.symbol });
   if (!holding || holding.quantity <= EPSILON) throw new HttpError(400, `You don't own any ${asset.name}.`);
-  const qty = Math.min(quantity ?? holding.quantity, holding.quantity);
   if (quantity !== undefined && quantity > holding.quantity + EPSILON) {
     throw new HttpError(400, "You can't sell more than you own.");
   }
+  const qty = Math.min(quantity ?? holding.quantity, holding.quantity);
 
   const price = priceOf(asset, seedOf(wallet), wallet.simDay);
   const gross = qty * price;
   const fee = gross * MARKET.tradeFee;
   const remaining = holding.quantity - qty;
 
-  await db.transaction(async (tx) => {
-    await tx
-      .update(practiceWallets)
-      .set(balanceChange(asset.currency, gross - fee))
-      .where(eq(practiceWallets.id, wallet.id));
-    if (remaining <= EPSILON) await tx.delete(holdings).where(eq(holdings.id, holding.id));
-    else await tx.update(holdings).set({ quantity: remaining }).where(eq(holdings.id, holding.id));
-    await tx.insert(practiceTrades).values({
-      walletId: wallet.id,
-      type: "sell",
-      symbol: asset.symbol,
-      currency: asset.currency,
-      amount: gross - fee,
-      fee,
-      price,
-      quantity: qty,
-      simDay: wallet.simDay,
-    });
+  // Only sell if the shares are still there (guards against a double tap).
+  const taken =
+    remaining <= EPSILON
+      ? await holdings.deleteOne({ _id: holding._id, quantity: holding.quantity })
+      : await holdings.updateOne({ _id: holding._id, quantity: holding.quantity }, { $set: { quantity: remaining } });
+  const changed = "deletedCount" in taken ? taken.deletedCount : taken.modifiedCount;
+  if (changed === 0) throw new HttpError(409, "Your holding just changed. Please try again.");
+
+  await credit(wallet, asset.currency, gross - fee);
+  await recordTrade({
+    walletId: wallet._id,
+    type: "sell",
+    symbol: asset.symbol,
+    currency: asset.currency,
+    amount: gross - fee,
+    fee,
+    price,
+    quantity: qty,
+    simDay: wallet.simDay,
   });
 
   return { symbol: asset.symbol, quantity: qty, price, fee, received: gross - fee, currency: asset.currency };
@@ -305,7 +295,8 @@ export async function sell(userId: string, symbol: string, quantity?: number) {
 export async function advance(userId: string, days: number) {
   const wallet = await getOrCreateWallet(userId);
   const seed = seedOf(wallet);
-  const owned = await db.select().from(holdings).where(eq(holdings.walletId, wallet.id));
+  const { holdings, wallets } = await collections();
+  const owned = await holdings.find({ walletId: wallet._id }).toArray();
   const fromDay = wallet.simDay;
   const toDay = fromDay + days;
 
@@ -324,30 +315,27 @@ export async function advance(userId: string, days: number) {
   const netUsd = dividends.filter((d) => d.currency === "USD").reduce((s, d) => s + d.net, 0);
   const netNgn = dividends.filter((d) => d.currency === "NGN").reduce((s, d) => s + d.net, 0);
 
-  await db.transaction(async (tx) => {
-    await tx
-      .update(practiceWallets)
-      .set({
-        simDay: toDay,
-        usdBalance: sql`${practiceWallets.usdBalance} + ${netUsd}`,
-        ngnBalance: sql`${practiceWallets.ngnBalance} + ${netNgn}`,
-      })
-      .where(eq(practiceWallets.id, wallet.id));
-    for (const d of dividends) {
-      await tx.insert(practiceTrades).values({
-        walletId: wallet.id,
-        type: "dividend",
-        symbol: d.symbol,
-        currency: d.currency,
-        amount: d.net,
-        fee: d.tax,
-        simDay: d.day,
-        note: `${symbolOf(d.currency)}${round(d.gross, 4)} dividend minus ${Math.round(
-          MARKET.withholding[d.currency] * 100,
-        )}% withholding tax`,
-      });
-    }
-  });
+  // Only move forward from the day we read, so two quick taps don't skip twice.
+  const res = await wallets.updateOne(
+    { _id: wallet._id, simDay: fromDay },
+    { $set: { simDay: toDay }, $inc: { usdBalance: netUsd, ngnBalance: netNgn } },
+  );
+  if (res.modifiedCount === 0) throw new HttpError(409, "Time already moved on. Please refresh.");
+
+  for (const d of dividends) {
+    await recordTrade({
+      walletId: wallet._id,
+      type: "dividend",
+      symbol: d.symbol,
+      currency: d.currency,
+      amount: d.net,
+      fee: d.tax,
+      simDay: d.day,
+      note: `${symbolOf(d.currency)}${round(d.gross, 4)} dividend minus ${Math.round(
+        MARKET.withholding[d.currency] * 100,
+      )}% withholding tax`,
+    });
+  }
 
   return { fromDay, toDay, dividends };
 }
@@ -360,10 +348,9 @@ export async function advance(userId: string, days: number) {
 export async function reset(userId: string) {
   const wallet = await getOrCreateWallet(userId);
   if (!(await isTouched(wallet))) throw new HttpError(400, "Your practice account is already fresh. Nothing to reset.");
-  await db.transaction(async (tx) => {
-    await tx.delete(practiceTrades).where(eq(practiceTrades.walletId, wallet.id));
-    await tx.delete(holdings).where(eq(holdings.walletId, wallet.id));
-    await tx.delete(practiceWallets).where(eq(practiceWallets.id, wallet.id));
-  });
+  const { trades, holdings, wallets } = await collections();
+  await trades.deleteMany({ walletId: wallet._id });
+  await holdings.deleteMany({ walletId: wallet._id });
+  await wallets.deleteOne({ _id: wallet._id });
   await getOrCreateWallet(userId);
 }

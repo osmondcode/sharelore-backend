@@ -1,14 +1,12 @@
-import { eq } from "drizzle-orm";
 import { RISK_PROFILES, scoreRisk, type RiskProfileKey } from "../data/risk";
-import { db } from "../db/client";
-import { riskProfiles } from "../db/schema";
+import { collections } from "../db/mongo";
 
 /** The stored risk profile, expanded with its description and any warnings. */
 export async function getRiskProfile(userId: string) {
-  const [row] = await db.select().from(riskProfiles).where(eq(riskProfiles.userId, userId));
+  const { risk } = await collections();
+  const row = await risk.findOne({ userId });
   if (!row) return null;
-  const answers = JSON.parse(row.answers) as number[];
-  const { flags } = scoreRisk(answers);
+  const { flags } = scoreRisk(row.answers);
   const key = row.profile as RiskProfileKey;
   return {
     profile: key,
@@ -16,7 +14,7 @@ export async function getRiskProfile(userId: string) {
     score: row.score,
     percent: row.percent,
     flags,
-    answers,
+    answers: row.answers,
     monthlyBudget: row.monthlyBudget,
     currencyFocus: row.currencyFocus,
     updatedAt: row.updatedAt,

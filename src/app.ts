@@ -1,6 +1,7 @@
 import cors from "cors";
 import express from "express";
 import { config } from "./config";
+import { getDb } from "./db/mongo";
 import { errorHandler, notFound } from "./lib/errors";
 import { authRouter } from "./routes/auth";
 import { lessonsRouter } from "./routes/lessons";
@@ -14,8 +15,19 @@ export function createApp() {
   app.use(cors({ origin: config.corsOrigins }));
   app.use(express.json({ limit: "100kb" }));
 
-  app.get("/api/health", (_req, res) => {
-    res.json({ ok: true, service: "sharelore-api" });
+  app.get("/api/health", async (_req, res) => {
+    try {
+      await getDb();
+      res.json({ ok: true, service: "sharelore-api", database: "connected" });
+    } catch (err) {
+      res.status(503).json({ ok: false, service: "sharelore-api", database: (err as Error).message });
+    }
+  });
+
+  // Make sure the database is connected before any API route runs (first request on a cold start).
+  app.use("/api", async (_req, _res, next) => {
+    await getDb();
+    next();
   });
 
   app.use("/api/auth", authRouter);

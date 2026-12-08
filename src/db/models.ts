@@ -1,0 +1,121 @@
+/**
+ * Shapes of the documents stored in MongoDB. Ids are UUID strings (not
+ * ObjectIds) so they stay simple to put in tokens and URLs.
+ */
+
+export type UserDoc = {
+  _id: string;
+  email: string;
+  name: string;
+  passwordHash: string;
+  createdAt: Date;
+};
+
+/** How the learner said they like to learn (set during onboarding). One per user. */
+export type PreferenceDoc = {
+  _id: string;
+  userId: string;
+  /** Formats in the learner's order, e.g. ["visual","quiz","read"] */
+  formats: string[];
+  experience: string;
+  goal: string;
+  updatedAt: Date;
+};
+
+export type LessonDoc = {
+  _id: string;
+  slug: string;
+  position: number;
+  title: string;
+  summary: string;
+  minutes: number;
+  level: string;
+  /** { read, visual, story, quiz, practice } — see types/content.ts */
+  content: unknown;
+};
+
+export type ProgressDoc = {
+  _id: string;
+  userId: string;
+  lessonId: string;
+  completed: boolean;
+  quizScore: number | null;
+  completedAt: Date | null;
+  updatedAt: Date;
+};
+
+/** Every time a learner opens, finishes or skips a format. Drives the adaptive ordering. */
+export type FormatEventDoc = {
+  _id: string;
+  userId: string;
+  lessonId: string;
+  format: string;
+  action: string;
+  createdAt: Date;
+};
+
+/** Practice mode: pretend money, realistic costs. One per user. */
+export type WalletDoc = {
+  _id: string;
+  userId: string;
+  ngnBalance: number;
+  usdBalance: number;
+  simDay: number;
+  /** What the wallet was worth (in naira) when it was created; gains are measured from this */
+  startingValueNgn: number;
+  createdAt: Date;
+};
+
+export type HoldingDoc = {
+  _id: string;
+  walletId: string;
+  symbol: string;
+  quantity: number;
+  /** Average cost per unit (fees included), in the asset's own currency */
+  avgCost: number;
+};
+
+export type TradeDoc = {
+  _id: string;
+  walletId: string;
+  type: "convert" | "buy" | "sell" | "dividend";
+  symbol: string | null;
+  currency: "USD" | "NGN";
+  /** Money that left the wallet (convert, buy) or entered it (sell, dividend) */
+  amount: number;
+  fee: number;
+  price: number | null;
+  quantity: number | null;
+  fxRate: number | null;
+  note: string | null;
+  simDay: number;
+  createdAt: Date;
+};
+
+/** Risk-comfort profile from onboarding. One per user; retaking replaces it. */
+export type RiskProfileDoc = {
+  _id: string;
+  userId: string;
+  answers: number[];
+  score: number;
+  percent: number;
+  profile: string;
+  monthlyBudget: string;
+  currencyFocus: string;
+  updatedAt: Date;
+};
+
+/** 4-digit transaction PIN: approves conversions and "Start afresh". */
+export type PinDoc = {
+  _id: string;
+  userId: string;
+  pinHash: string;
+  failedAttempts: number;
+  lockedUntil: Date | null;
+  updatedAt: Date;
+};
+
+/** Trades go to the browser with `id` instead of Mongo's `_id`. */
+export function publicTrade({ _id, ...rest }: TradeDoc) {
+  return { id: _id, ...rest };
+}

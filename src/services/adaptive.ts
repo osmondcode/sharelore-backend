@@ -1,6 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
-import { db } from "../db/client";
-import { formatEvents, learningPreferences } from "../db/schema";
+import { collections } from "../db/mongo";
 import { FORMATS, type Format } from "../types/content";
 
 export type FormatScore = { format: Format; score: number; completed: number; skipped: number };
@@ -8,14 +6,8 @@ export type FormatScore = { format: Format; score: number; completed: number; sk
 const WEIGHTS = { completed: 1.5, skipped: -1 };
 const RECENT_EVENTS = 60;
 
-export function parseFormats(raw: string | null | undefined): Format[] {
-  if (!raw) return [];
-  try {
-    const list: unknown = JSON.parse(raw);
-    return Array.isArray(list) ? list.filter((f): f is Format => FORMATS.includes(f as Format)) : [];
-  } catch {
-    return [];
-  }
+export function cleanFormats(list: unknown): Format[] {
+  return Array.isArray(list) ? list.filter((f): f is Format => FORMATS.includes(f as Format)) : [];
 }
 
 /**
@@ -23,21 +15,23 @@ export function parseFormats(raw: string | null | undefined): Format[] {
  * what they actually finish or skip. Behaviour counts more as it builds up.
  */
 export async function rankFormats(userId: string): Promise<FormatScore[]> {
-  const [pref] = await db.select().from(learningPreferences).where(eq(learningPreferences.userId, userId));
-  const events = await db
-    .select({ format: formatEvents.format, action: formatEvents.action })
-    .from(formatEvents)
-    .where(and(eq(formatEvents.userId, userId), inArray(formatEvents.action, ["completed", "skipped"])))
-    .orderBy(desc(formatEvents.createdAt))
-    .limit(RECENT_EVENTS);
+  const { preferences, events } = await collections();
+  const [pref, recent] = await Promise.all([
+    preferences.findOne({ userId }),
+    events
+      .find({ userId, action: { $in: ["completed", "skipped"] } }, { projection: { format: 1, action: 1 } })
+      .sort({ createdAt: -1 })
+      .limit(RECENT_EVENTS)
+      .toArray(),
+  ]);
 
-  const stated = parseFormats(pref?.formats);
+  const stated = cleanFormats(pref?.formats);
 
   const scores = FORMATS.map((format) => {
     const rank = stated.indexOf(format);
     const base = rank === -1 ? 0.5 : FORMATS.length - rank;
-    const completed = events.filter((e) => e.format === format && e.action === "completed").length;
-    const skipped = events.filter((e) => e.format === format && e.action === "skipped").length;
+    const completed = recent.filter((e) => e.format === format && e.action === "completed").length;
+    const skipped = recent.filter((e) => e.format === format && e.action === "skipped").length;
     const score = base + completed * WEIGHTS.completed + skipped * WEIGHTS.skipped;
     return { format, score: Math.round(score * 10) / 10, completed, skipped };
   });

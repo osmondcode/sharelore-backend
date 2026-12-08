@@ -4,19 +4,26 @@ API for **Sharelore**: the stock market, explained the way you learn. Lessons in
 
 Frontend: [osmondcode/sharelore-frontend](https://github.com/osmondcode/sharelore-frontend)
 
-**Stack:** Express 5, TypeScript, SQLite via Drizzle ORM + libSQL, Zod, JWT auth.
+**Stack:** Express 5, TypeScript, MongoDB (official driver), Zod, JWT auth. Runs locally or on Vercel.
+
+## Set up MongoDB (free)
+
+1. Create a free account at [mongodb.com/atlas](https://www.mongodb.com/cloud/atlas) and create a **Free** cluster (pick a region near your users, e.g. Frankfurt or London).
+2. **Database Access** → add a database user with a password.
+3. **Network Access** → add `0.0.0.0/0` (allow from anywhere). Vercel doesn't have fixed IP addresses, so this is needed for the deployed API.
+4. **Connect → Drivers** → copy the connection string (`mongodb+srv://…`) and put your password in it.
 
 ## Run it locally
 
 You need Node.js 20 or newer.
 
 ```bash
-cp .env.example .env
+cp .env.example .env      # then paste your MONGODB_URI into .env
 npm install
 npm run dev
 ```
 
-The API starts on http://localhost:4747. On first start it creates `sharelore.db`, sets up the tables and loads the starter lessons. There is no separate migration step.
+The API starts on http://localhost:4747. On first start it creates the indexes and loads the starter lessons. There is no separate migration step.
 
 | Script | What it does |
 | --- | --- |
@@ -24,6 +31,7 @@ The API starts on http://localhost:4747. On first start it creates `sharelore.db
 | `npm run build` / `npm start` | Compile to `dist/` and run it |
 | `npm run typecheck` | Type-check only |
 | `npm run db:seed` | Reload lessons after editing `src/data/lessons.ts` |
+| `npm run smoke` | End-to-end check of a running API (add a URL to test the deployed one) |
 
 ## What's built
 
@@ -70,8 +78,18 @@ All routes are under `/api`. Everything except auth and health needs `Authorizat
 | POST | `/practice/pin/verify` | `{ pin }`; first step of Start afresh |
 | POST | `/practice/reset` | Start afresh: `{ pin, confirmText: "start afresh" }` |
 
-## Deploying
+## Deploying to Vercel
 
-Set `NODE_ENV=production`, a long random `JWT_SECRET`, and `CORS_ORIGIN` to your frontend's URL. Build with `npm run build` and start with `npm start`. For a hosted database, point `DATABASE_URL` at a Turso (libSQL) database and set `DATABASE_AUTH_TOKEN`.
+`src/index.ts` exports the Express app, so Vercel runs it as a serverless function (it only calls `listen` when running locally). In the Vercel project → Settings → Environment Variables, set:
+
+| Variable | Value |
+| --- | --- |
+| `MONGODB_URI` | Your Atlas connection string |
+| `MONGODB_DB` | `sharelore` |
+| `JWT_SECRET` | A long random string |
+| `CORS_ORIGIN` | Your frontend URL, e.g. `https://sharelore-learn.vercel.app` |
+| `NODE_ENV` | `production` |
+
+Then redeploy and check it with `npm run smoke -- https://your-backend.vercel.app` (it creates a test account and deletes it again).
 
 Sharelore is for education only. It does not give financial advice or recommend specific investments.

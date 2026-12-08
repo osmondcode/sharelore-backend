@@ -1,7 +1,6 @@
-import { and, desc, eq } from "drizzle-orm";
 import { MARKET, findAsset } from "../data/market";
-import { db } from "../db/client";
-import { holdings, practiceTrades } from "../db/schema";
+import { publicTrade } from "../db/models";
+import { collections } from "../db/mongo";
 import { HttpError } from "../lib/errors";
 import { getOrCreateWallet } from "./practice";
 import { fxAt, priceSeries } from "./simulation";
@@ -13,7 +12,7 @@ export async function companyDetail(userId: string, symbol: string) {
   const asset = findAsset(symbol);
   if (!asset) throw new HttpError(404, `Unknown company: ${symbol}`);
   const wallet = await getOrCreateWallet(userId);
-  const seed = wallet.id;
+  const seed = wallet._id;
   const today = wallet.simDay;
 
   const history = priceSeries(asset, seed, today - HISTORY_DAYS, today);
@@ -33,16 +32,12 @@ export async function companyDetail(userId: string, symbol: string) {
       : [];
   const nextDividendDay = asset.dividendYield > 0 ? Math.ceil((today + 1) / every) * every : null;
 
-  const [holding] = await db
-    .select()
-    .from(holdings)
-    .where(and(eq(holdings.walletId, wallet.id), eq(holdings.symbol, asset.symbol)));
-  const trades = await db
-    .select()
-    .from(practiceTrades)
-    .where(and(eq(practiceTrades.walletId, wallet.id), eq(practiceTrades.symbol, asset.symbol)))
-    .orderBy(desc(practiceTrades.createdAt))
-    .limit(30);
+  const { holdings, trades: tradeDocs } = await collections();
+  const [holding, ownTrades] = await Promise.all([
+    holdings.findOne({ walletId: wallet._id, symbol: asset.symbol }),
+    tradeDocs.find({ walletId: wallet._id, symbol: asset.symbol }).sort({ createdAt: -1 }).limit(30).toArray(),
+  ]);
+  const trades = ownTrades.map(publicTrade);
 
   const volatility = asset.volatility < 0.22 ? "Low" : asset.volatility < 0.38 ? "Medium" : "High";
   const fx = fxAt(seed, today);

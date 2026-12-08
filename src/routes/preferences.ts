@@ -1,10 +1,8 @@
-import { eq } from "drizzle-orm";
 import { Router } from "express";
 import { z } from "zod";
-import { db } from "../db/client";
-import { learningPreferences } from "../db/schema";
+import { collections, newId } from "../db/mongo";
 import { requireAuth, userIdOf } from "../middleware/auth";
-import { parseFormats, rankFormats } from "../services/adaptive";
+import { cleanFormats, rankFormats } from "../services/adaptive";
 import { FORMATS } from "../types/content";
 
 export const preferencesRouter = Router();
@@ -21,11 +19,10 @@ const preferenceSchema = z.object({
 
 preferencesRouter.get("/", async (_req, res) => {
   const userId = userIdOf(res);
-  const [pref] = await db.select().from(learningPreferences).where(eq(learningPreferences.userId, userId));
+  const { preferences } = await collections();
+  const pref = await preferences.findOne({ userId });
   res.json({
-    preference: pref
-      ? { formats: parseFormats(pref.formats), experience: pref.experience, goal: pref.goal }
-      : null,
+    preference: pref ? { formats: cleanFormats(pref.formats), experience: pref.experience, goal: pref.goal } : null,
     ranking: await rankFormats(userId),
   });
 });
@@ -33,15 +30,14 @@ preferencesRouter.get("/", async (_req, res) => {
 preferencesRouter.put("/", async (req, res) => {
   const userId = userIdOf(res);
   const body = preferenceSchema.parse(req.body);
-  const data = {
-    formats: JSON.stringify(body.formats),
-    experience: body.experience,
-    goal: body.goal,
-    updatedAt: new Date(),
-  };
-  await db
-    .insert(learningPreferences)
-    .values({ userId, ...data })
-    .onConflictDoUpdate({ target: learningPreferences.userId, set: data });
+  const { preferences } = await collections();
+  await preferences.updateOne(
+    { userId },
+    {
+      $set: { formats: body.formats, experience: body.experience, goal: body.goal, updatedAt: new Date() },
+      $setOnInsert: { _id: newId() },
+    },
+    { upsert: true },
+  );
   res.json({ preference: body, ranking: await rankFormats(userId) });
 });

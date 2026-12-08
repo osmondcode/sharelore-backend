@@ -1,11 +1,11 @@
-import { bootstrapDatabase, closeDatabase, seedLessons } from "./client";
+import { closeDb, getDb, seedLessons } from "./mongo";
 
-/** `npm run db:seed` — re-load lessons after editing src/data/lessons.ts. */
+/** `npm run db:seed` — reload lessons after editing src/data/lessons.ts. */
 async function main() {
-  await bootstrapDatabase();
+  await getDb();
   const total = await seedLessons();
   console.log(`Seeded ${total} lessons.`);
-  closeDatabase();
+  await closeDb();
 }
 
 main().catch((err) => {
