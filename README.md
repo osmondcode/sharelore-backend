@@ -56,6 +56,10 @@ Open `/admin` in the frontend while logged in as an admin. Admins are the emails
 | Settings | Maintenance mode, announcement banner, sign-ups on/off, guest mode and free lessons, starting money, trade fee, hide companies |
 | Activity | A log of every change made in the panel |
 
+### Locked out?
+
+`npm run set-password -- you@example.com "new password"` sets a new password for that account and makes it an admin. It uses `MONGODB_URI` from `.env`, so it changes the database that points at (your Atlas database).
+
 ## Editing lessons
 
 Edit lessons in the admin panel. Lessons in `backend/src/data/lessons.ts` are only the starting set:
