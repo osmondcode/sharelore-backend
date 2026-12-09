@@ -111,6 +111,9 @@ async function main() {
   check("Rating and review saved, and editing replaces it", mine.review.rating === 5);
   await call("POST", "/feedback", { kind: "problem", message: "Smoke test problem report", category: "Lessons" }, 201);
   await call("GET", "/feedback/admin", undefined, 403);
+  await call("GET", "/admin/overview", undefined, 403);
+  const publicSettings = await call("GET", "/settings");
+  check("Admin panel is locked to admins; public settings load", typeof publicSettings.signupsOpen === "boolean");
   check("Problem reports work; feedback admin is locked to admins", true);
 
   await call("DELETE", "/auth/me", { password: "password123", confirmText: "nope" }, 400);

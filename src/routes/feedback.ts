@@ -1,10 +1,10 @@
 import { Router } from "express";
 import { z } from "zod";
-import { config } from "../config";
 import type { FeedbackDoc } from "../db/models";
 import { collections, newId } from "../db/mongo";
 import { HttpError } from "../lib/errors";
-import { optionalAuth, requireAuth, userIdOf } from "../middleware/auth";
+import { optionalAuth, requireAdmin, requireAuth, userIdOf } from "../middleware/auth";
+import { audit } from "../services/audit";
 
 /**
  * Ratings, reviews, suggestions and problem reports.
@@ -88,17 +88,8 @@ feedbackRouter.get("/mine", requireAuth, async (_req, res) => {
   });
 });
 
-async function requireAdmin(userId: string) {
-  const { users } = await collections();
-  const user = await users.findOne({ _id: userId });
-  if (!user || !config.adminEmails.includes(user.email.toLowerCase())) {
-    throw new HttpError(403, "Only Sharelore admins can see this.");
-  }
-}
-
 /** Everything sent in, newest first, plus rating stats. */
-feedbackRouter.get("/admin", requireAuth, async (req, res) => {
-  await requireAdmin(userIdOf(res));
+feedbackRouter.get("/admin", requireAdmin, async (req, res) => {
   const kind = z.enum(["review", "suggestion", "problem"]).optional().parse(req.query.kind || undefined);
   const { feedback } = await collections();
   const [items, reviews] = await Promise.all([
@@ -125,11 +116,19 @@ feedbackRouter.get("/admin", requireAuth, async (req, res) => {
   });
 });
 
-feedbackRouter.patch("/admin/:id", requireAuth, async (req, res) => {
-  await requireAdmin(userIdOf(res));
+feedbackRouter.patch("/admin/:id", requireAdmin, async (req, res) => {
   const { status } = z.object({ status: z.enum(["new", "seen", "done"]) }).parse(req.body);
   const { feedback } = await collections();
   const result = await feedback.updateOne({ _id: String(req.params.id) }, { $set: { status, updatedAt: new Date() } });
   if (!result.matchedCount) throw new HttpError(404, "Feedback not found.");
+  await audit(res, "feedback.status", String(req.params.id), { status });
+  res.json({ ok: true });
+});
+
+feedbackRouter.delete("/admin/:id", requireAdmin, async (req, res) => {
+  const { feedback } = await collections();
+  const result = await feedback.deleteOne({ _id: String(req.params.id) });
+  if (!result.deletedCount) throw new HttpError(404, "Feedback not found.");
+  await audit(res, "feedback.delete", String(req.params.id), null);
   res.json({ ok: true });
 });

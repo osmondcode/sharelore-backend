@@ -1,11 +1,13 @@
 import { Router } from "express";
 import { z } from "zod";
-import { ASSETS, MARKET } from "../data/market";
+import { ASSETS } from "../data/market";
 import { collections } from "../db/mongo";
 import { HttpError } from "../lib/errors";
 import { companyView } from "../services/company";
 import { fxAt, priceSeries } from "../services/simulation";
+import { getSettings } from "../services/settings";
 import { FORMATS, type LessonContent } from "../types/content";
+import { PUBLISHED } from "./lessons";
 
 /**
  * Guest preview: no account needed. Guests can open the first lessons, take their quizzes
@@ -14,56 +16,69 @@ import { FORMATS, type LessonContent } from "../types/content";
  */
 export const previewRouter = Router();
 
-/** How many lessons guests can open before they're asked to sign up. */
-export const FREE_LESSONS = 2;
+// Admins can switch guest mode off in the admin panel.
+previewRouter.use(async (_req, _res, next) => {
+  if (!(await getSettings()).guestModeEnabled) {
+    throw new HttpError(403, "Create a free account to explore Sharelore.");
+  }
+  next();
+});
+
+/** Published lessons in order; guests may open the first `freeLessons` of them. */
+async function publishedLessons() {
+  const { lessons } = await collections();
+  const [all, settings] = await Promise.all([
+    lessons.find(PUBLISHED, { projection: { content: 0 } }).sort({ position: 1 }).toArray(),
+    getSettings(),
+  ]);
+  return { all, free: settings.freeLessons };
+}
 /** Every guest sees the same simulated market. */
 const GUEST_SEED = "sharelore-guest-preview";
 const PASS_MARK = 60;
 
 async function findFreeLesson(slug: string) {
   const { lessons } = await collections();
-  const lesson = await lessons.findOne({ slug });
+  const lesson = await lessons.findOne({ slug, ...PUBLISHED });
   if (!lesson) throw new HttpError(404, "Lesson not found.");
-  if (lesson.position > FREE_LESSONS) {
+  const { all, free } = await publishedLessons();
+  if (all.findIndex((l) => l.slug === slug) >= free) {
     throw new HttpError(403, "Create a free account to open this lesson.");
   }
   return { ...lesson, content: lesson.content as LessonContent };
 }
 
 previewRouter.get("/lessons", async (_req, res) => {
-  const { lessons } = await collections();
-  const all = await lessons.find({}, { projection: { content: 0 } }).sort({ position: 1 }).toArray();
+  const { all, free } = await publishedLessons();
   res.json({
-    freeLessons: FREE_LESSONS,
-    lessons: all.map((l) => ({
+    freeLessons: free,
+    lessons: all.map((l, i) => ({
       slug: l.slug,
-      order: l.position,
+      order: i + 1,
       title: l.title,
       summary: l.summary,
       minutes: l.minutes,
       level: l.level,
       completed: false,
       quizScore: null,
-      locked: l.position > FREE_LESSONS,
+      locked: i >= free,
     })),
   });
 });
 
 previewRouter.get("/lessons/:slug", async (req, res) => {
   const lesson = await findFreeLesson(req.params.slug);
-  const { lessons } = await collections();
-  const siblings = await lessons
-    .find({}, { projection: { slug: 1, title: 1, position: 1, _id: 0 } })
-    .sort({ position: 1 })
-    .toArray();
+  const { all: siblings, free } = await publishedLessons();
   const index = siblings.findIndex((s) => s.slug === lesson.slug);
-  const link = (s: (typeof siblings)[number] | undefined) =>
-    s ? { slug: s.slug, title: s.title, locked: s.position > FREE_LESSONS } : null;
+  const link = (i: number) => {
+    const s = siblings[i];
+    return s ? { slug: s.slug, title: s.title, locked: i >= free } : null;
+  };
 
   res.json({
     lesson: {
       slug: lesson.slug,
-      order: lesson.position,
+      order: index + 1,
       title: lesson.title,
       summary: lesson.summary,
       minutes: lesson.minutes,
@@ -76,8 +91,8 @@ previewRouter.get("/lessons/:slug", async (req, res) => {
     // Guests get the standard order; the adaptive order needs an account to learn from.
     formatOrder: [...FORMATS],
     progress: { completed: false, quizScore: null },
-    prev: link(siblings[index - 1]),
-    next: link(siblings[index + 1]),
+    prev: link(index - 1),
+    next: link(index + 1),
   });
 });
 
@@ -93,14 +108,15 @@ previewRouter.post("/lessons/:slug/quiz", async (req, res) => {
 });
 
 /** The practice market as a guest sees it: live-looking prices, no wallet. */
-previewRouter.get("/market", (_req, res) => {
+previewRouter.get("/market", async (_req, res) => {
   const fx = fxAt(GUEST_SEED, 0);
+  const settings = await getSettings();
   res.json({
     fx,
-    startingNgn: MARKET.startingNgn,
-    startingUsd: MARKET.startingUsd,
-    tradeFee: MARKET.tradeFee,
-    assets: ASSETS.map((a) => {
+    startingNgn: settings.startingNgn,
+    startingUsd: settings.startingUsd,
+    tradeFee: settings.tradeFee,
+    assets: ASSETS.filter((a) => !settings.hiddenSymbols.includes(a.symbol)).map((a) => {
       const series = priceSeries(a, GUEST_SEED, -30, 0);
       const price = series[series.length - 1].price;
       const monthAgo = series[0].price;

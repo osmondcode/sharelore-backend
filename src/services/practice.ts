@@ -2,6 +2,7 @@ import { ASSETS, MARKET, findAsset, type Asset, type Currency } from "../data/ma
 import { type TradeDoc, type WalletDoc, publicTrade } from "../db/models";
 import { collections, newId } from "../db/mongo";
 import { HttpError } from "../lib/errors";
+import { getSettings } from "./settings";
 import { fxAt, priceOf, pricesAt } from "./simulation";
 
 const EPSILON = 1e-9;
@@ -12,8 +13,6 @@ const balanceKey = (c: Currency) => (c === "USD" ? "usdBalance" : "ngnBalance");
 /** The wallet id seeds the simulation, so each learner gets their own market story. */
 const seedOf = (wallet: WalletDoc) => wallet._id;
 
-/** What a fresh wallet is worth in naira, at the day-0 official rate. */
-const STARTING_VALUE_NGN = MARKET.startingNgn + MARKET.startingUsd * MARKET.officialRate;
 
 type NewTrade = Omit<TradeDoc, "_id" | "createdAt" | "fee" | "symbol" | "price" | "quantity" | "fxRate" | "note"> &
   Partial<Pick<TradeDoc, "fee" | "symbol" | "price" | "quantity" | "fxRate" | "note">>;
@@ -37,13 +36,16 @@ export async function getOrCreateWallet(userId: string): Promise<WalletDoc> {
   const { wallets } = await collections();
   const existing = await wallets.findOne({ userId });
   if (existing) return existing;
+  // Starting money is set in the admin panel (Settings).
+  const { startingNgn, startingUsd } = await getSettings();
   const fresh: WalletDoc = {
     _id: newId(),
     userId,
-    ngnBalance: MARKET.startingNgn,
-    usdBalance: MARKET.startingUsd,
+    ngnBalance: startingNgn,
+    usdBalance: startingUsd,
     simDay: 0,
-    startingValueNgn: STARTING_VALUE_NGN,
+    // What the fresh wallet is worth in naira, at the day-0 official rate.
+    startingValueNgn: startingNgn + startingUsd * MARKET.officialRate,
     createdAt: new Date(),
   };
   try {
@@ -99,6 +101,7 @@ function requireAsset(symbol: string): Asset {
 export async function snapshot(userId: string) {
   const wallet = await getOrCreateWallet(userId);
   const seed = seedOf(wallet);
+  const settings = await getSettings();
   const { holdings, trades } = await collections();
   const [owned, recent, tradeCount] = await Promise.all([
     holdings.find({ walletId: wallet._id }).toArray(),
@@ -141,8 +144,8 @@ export async function snapshot(userId: string) {
       ngnBalance: wallet.ngnBalance,
       usdBalance: wallet.usdBalance,
       simDay: wallet.simDay,
-      startingNgn: MARKET.startingNgn,
-      startingUsd: MARKET.startingUsd,
+      startingNgn: settings.startingNgn,
+      startingUsd: settings.startingUsd,
       startingValueNgn: wallet.startingValueNgn,
       tradeCount,
     },
@@ -155,7 +158,7 @@ export async function snapshot(userId: string) {
       gainPct: ((totalNgn - wallet.startingValueNgn) / wallet.startingValueNgn) * 100,
     },
     holdings: valued,
-    assets: ASSETS.map((a) => ({
+    assets: ASSETS.filter((a) => !settings.hiddenSymbols.includes(a.symbol)).map((a) => ({
       symbol: a.symbol,
       name: a.name,
       exchange: a.exchange,
@@ -168,7 +171,7 @@ export async function snapshot(userId: string) {
       dividendYield: a.dividendYield,
     })),
     rules: {
-      tradeFee: MARKET.tradeFee,
+      tradeFee: settings.tradeFee,
       withholding: MARKET.withholding,
       minTrade: MARKET.minTrade,
       appBuyUsdPremium: MARKET.appBuyUsdPremium,
@@ -208,12 +211,16 @@ export async function convert(userId: string, direction: "NGN_TO_USD" | "USD_TO_
 /** Buy `amount` (in the asset's currency) worth of a company. The fee comes out of the amount. */
 export async function buy(userId: string, symbol: string, amount: number) {
   const asset = requireAsset(symbol);
+  const settings = await getSettings();
+  if (settings.hiddenSymbols.includes(asset.symbol)) {
+    throw new HttpError(400, `${asset.name} isn't available to buy right now.`);
+  }
   const wallet = await getOrCreateWallet(userId);
   const min = MARKET.minTrade[asset.currency];
   if (amount < min) throw new HttpError(400, `The minimum is ${symbolOf(asset.currency)}${min}.`);
 
   const price = priceOf(asset, seedOf(wallet), wallet.simDay);
-  const fee = amount * MARKET.tradeFee;
+  const fee = amount * settings.tradeFee;
   const quantity = (amount - fee) / price;
 
   await spend(
@@ -264,7 +271,7 @@ export async function sell(userId: string, symbol: string, quantity?: number) {
 
   const price = priceOf(asset, seedOf(wallet), wallet.simDay);
   const gross = qty * price;
-  const fee = gross * MARKET.tradeFee;
+  const fee = gross * (await getSettings()).tradeFee;
   const remaining = holding.quantity - qty;
 
   // Only sell if the shares are still there (guards against a double tap).
@@ -345,9 +352,9 @@ export async function advance(userId: string, days: number) {
  * the account were new. A new wallet id also means a new simulated market story.
  * Callers must check the PIN and typed confirmation first.
  */
-export async function reset(userId: string) {
+export async function reset(userId: string, { force = false } = {}) {
   const wallet = await getOrCreateWallet(userId);
-  if (!(await isTouched(wallet))) throw new HttpError(400, "Your practice account is already fresh. Nothing to reset.");
+  if (!force && !(await isTouched(wallet))) throw new HttpError(400, "Your practice account is already fresh. Nothing to reset.");
   const { trades, holdings, wallets } = await collections();
   await trades.deleteMany({ walletId: wallet._id });
   await holdings.deleteMany({ walletId: wallet._id });

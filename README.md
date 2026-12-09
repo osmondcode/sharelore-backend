@@ -43,12 +43,27 @@ The API starts on http://localhost:4747. On first start it creates the indexes a
 - **Story format:** plays an uploaded video when a lesson has `videoUrl`, otherwise plays the storyboard as an animated reel.
 - **Practice mode:** every learner starts with ₦100,000 and $100 of pretend money. Converting money asks for the transaction PIN. Selling returns money (minus the 1.5% fee, which is never refunded). "Start afresh" sells everything and wipes history like a new account; it needs the learner's 4-digit transaction PIN (created the first time it's needed; 5 wrong tries locks it for 15 minutes) and then typing "start afresh" on a second warning. Convert naira to dollars at an app-style rate (with the hidden cost shown against the official rate), buy fractional shares with a 1.5% fee, sell, fast-forward time, and receive quarterly dividends after withholding tax (30% US, 10% NGX). Prices are a simulated random walk per learner, not live data. 35 companies to practise with (17 Nigerian on the NGX, 18 US) across banking, oil & gas, telecoms, consumer goods, tech and more. Learners switch between Nigeria and US, filter by industry and search, and open any company for its details, a 2-year price chart (simulated history runs back before day 0) and past dividends. Tune companies, starting prices and dividends in `backend/src/data/market.ts`.
 
+## Admin panel
+
+Open `/admin` in the frontend while logged in as an admin. Admins are the emails in `ADMIN_EMAILS` (always admins, can't be removed in the panel) plus anyone an admin promotes there.
+
+| Section | What you can do |
+| --- | --- |
+| Overview | Learners, sign-ups per day, lessons finished, favourite formats, ratings |
+| Users | Search, view progress and wallet, suspend/restore, make/remove admin, clear PIN, reset wallet, clear progress, delete |
+| Lessons | Edit text, quiz, story, practice task and diagram; add, reorder, hide/publish, restore the original, delete |
+| Feedback | Ratings, ideas and problem reports; mark seen/done, delete |
+| Settings | Maintenance mode, announcement banner, sign-ups on/off, guest mode and free lessons, starting money, trade fee, hide companies |
+| Activity | A log of every change made in the panel |
+
 ## Editing lessons
 
-1. Edit `backend/src/data/lessons.ts` (types are in `backend/src/types/content.ts`).
-2. Run `npm run db:seed` in `backend/`. Lessons are updated by `slug`, so progress is kept.
+Edit lessons in the admin panel. Lessons in `backend/src/data/lessons.ts` are only the starting set:
 
-To add a real video to a lesson, set `story.videoUrl` to the video's URL.
+- `npm run db:seed` adds any lesson from that file that isn't in the database yet (your edits are kept).
+- `npm run db:seed -- --overwrite` puts every lesson back to the text in that file (replaces edits made in the panel).
+
+To add a real video to a lesson, set its video link in the lesson's Story tab.
 
 ## API
 
@@ -89,6 +104,7 @@ All routes are under `/api`. Everything except auth and health needs `Authorizat
 | `JWT_SECRET` | A long random string |
 | `CORS_ORIGIN` | Your frontend URL, e.g. `https://sharelore-learn.vercel.app` |
 | `NODE_ENV` | `production` |
+| `ADMIN_EMAILS` | Comma-separated emails that are always admins, e.g. `osmondcode@gmail.com` |
 
 Then redeploy and check it with `npm run smoke -- https://your-backend.vercel.app` (it creates a test account and deletes it again).
 

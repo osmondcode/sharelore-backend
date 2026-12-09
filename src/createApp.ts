@@ -10,6 +10,9 @@ import { practiceRouter } from "./routes/practice";
 import { preferencesRouter } from "./routes/preferences";
 import { previewRouter } from "./routes/preview";
 import { riskRouter } from "./routes/risk";
+import { adminRouter } from "./routes/admin";
+import { maintenanceGate } from "./middleware/auth";
+import { getSettings, publicSettings } from "./services/settings";
 
 export function createApp() {
   const app = express();
@@ -32,6 +35,13 @@ export function createApp() {
     next();
   });
 
+  // Public app settings: announcement banner, maintenance, sign-ups and guest mode switches.
+  app.get("/api/settings", async (_req, res) => {
+    res.json(publicSettings(await getSettings()));
+  });
+
+  app.use("/api", maintenanceGate);
+  app.use("/api/admin", adminRouter);
   app.use("/api/preview", previewRouter);
   app.use("/api/feedback", feedbackRouter);
   app.use("/api/auth", authRouter);

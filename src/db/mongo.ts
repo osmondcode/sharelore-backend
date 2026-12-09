@@ -7,6 +7,8 @@ import type {
   LessonDoc,
   PinDoc,
   FeedbackDoc,
+  SettingsDoc,
+  AuditDoc,
   PreferenceDoc,
   ProgressDoc,
   RiskProfileDoc,
@@ -65,6 +67,8 @@ export async function collections() {
     risk: db.collection<RiskProfileDoc>("risk_profiles"),
     pins: db.collection<PinDoc>("practice_pins"),
     feedback: db.collection<FeedbackDoc>("feedback"),
+    settings: db.collection<SettingsDoc>("settings"),
+    audit: db.collection<AuditDoc>("admin_audit"),
   };
 }
 
@@ -84,27 +88,33 @@ async function ensureIndexes(db: Db) {
     db.collection("practice_pins").createIndex({ userId: 1 }, { unique: true }),
     db.collection("feedback").createIndex({ kind: 1, createdAt: -1 }),
     db.collection("feedback").createIndex({ userId: 1, kind: 1 }),
+    db.collection("admin_audit").createIndex({ createdAt: -1 }),
+    db.collection("users").createIndex({ createdAt: -1 }),
   ]);
 }
 
-/** Upserts every lesson in src/data/lessons.ts by slug (progress is kept). */
-export async function seedLessons(db?: Db) {
+/**
+ * Adds any lesson from src/data/lessons.ts that isn't in the database yet.
+ * Existing lessons are left alone so edits made in the admin panel are kept.
+ * Pass { overwrite: true } (npm run db:seed -- --overwrite) to restore every lesson to the original text.
+ */
+export async function seedLessons(db?: Db, { overwrite = false } = {}) {
   const target = db ?? (await getDb());
   const lessons = target.collection<LessonDoc>("lessons");
   for (const l of lessonSeeds) {
+    const fields = {
+      position: l.order,
+      title: l.title,
+      summary: l.summary,
+      minutes: l.minutes,
+      level: l.level,
+      content: l.content,
+    };
     await lessons.updateOne(
       { slug: l.slug },
-      {
-        $set: {
-          position: l.order,
-          title: l.title,
-          summary: l.summary,
-          minutes: l.minutes,
-          level: l.level,
-          content: l.content,
-        },
-        $setOnInsert: { _id: newId() },
-      },
+      overwrite
+        ? { $set: { ...fields, updatedAt: new Date() }, $setOnInsert: { _id: newId(), published: true } }
+        : { $setOnInsert: { _id: newId(), published: true, ...fields } },
       { upsert: true },
     );
   }

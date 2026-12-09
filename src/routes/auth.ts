@@ -1,10 +1,11 @@
 import bcrypt from "bcryptjs";
 import { Router } from "express";
 import { z } from "zod";
-import { config } from "../config";
 import { collections, newId } from "../db/mongo";
 import { HttpError } from "../lib/errors";
-import { requireAuth, signToken, userIdOf } from "../middleware/auth";
+import { isAdminUser, requireAuth, signToken, suspendedError, userIdOf } from "../middleware/auth";
+import { deleteAccount } from "../services/accounts";
+import { getSettings } from "../services/settings";
 import { cleanFormats } from "../services/adaptive";
 import { getRiskProfile } from "../services/risk";
 
@@ -37,7 +38,7 @@ async function publicUser(userId: string) {
     name: user.name,
     email: user.email,
     createdAt: user.createdAt,
-    isAdmin: config.adminEmails.includes(user.email.toLowerCase()),
+    isAdmin: isAdminUser(user),
     // Onboarding covers both how they learn and their risk comfort.
     onboarded: Boolean(pref && risk),
     risk: risk ? { profile: risk.profile, label: risk.label, percent: risk.percent } : null,
@@ -47,6 +48,9 @@ async function publicUser(userId: string) {
 
 authRouter.post("/signup", async (req, res) => {
   const body = signupSchema.parse(req.body);
+  if (!(await getSettings()).signupsOpen) {
+    throw new HttpError(403, "New sign-ups are paused right now. Please check back soon.");
+  }
   const { users } = await collections();
   const id = newId();
   try {
@@ -70,6 +74,7 @@ authRouter.post("/login", async (req, res) => {
   const user = await users.findOne({ email: body.email });
   const ok = user ? await bcrypt.compare(body.password, user.passwordHash) : false;
   if (!user || !ok) throw new HttpError(401, "Email or password is incorrect.");
+  if (user.suspended) throw suspendedError(user);
   res.json({ token: signToken(user._id), user: await publicUser(user._id) });
 });
 
@@ -92,20 +97,6 @@ authRouter.delete("/me", requireAuth, async (req, res) => {
   if (!user) throw new HttpError(404, "Account not found.");
   if (!(await bcrypt.compare(body.password, user.passwordHash))) throw new HttpError(403, "That password is incorrect.");
 
-  const wallet = await c.wallets.findOne({ userId });
-  if (wallet) {
-    await c.trades.deleteMany({ walletId: wallet._id });
-    await c.holdings.deleteMany({ walletId: wallet._id });
-    await c.wallets.deleteOne({ _id: wallet._id });
-  }
-  await Promise.all([
-    c.preferences.deleteMany({ userId }),
-    c.progress.deleteMany({ userId }),
-    c.events.deleteMany({ userId }),
-    c.risk.deleteMany({ userId }),
-    c.pins.deleteMany({ userId }),
-    c.feedback.deleteMany({ userId }),
-  ]);
-  await c.users.deleteOne({ _id: userId });
+  await deleteAccount(userId);
   res.json({ ok: true });
 });

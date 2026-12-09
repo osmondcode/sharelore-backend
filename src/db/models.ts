@@ -9,6 +9,12 @@ export type UserDoc = {
   name: string;
   passwordHash: string;
   createdAt: Date;
+  /** "admin" can open the admin panel. Emails in ADMIN_EMAILS are always admins. */
+  role?: "user" | "admin";
+  /** Suspended users can't log in or use the API */
+  suspended?: boolean;
+  suspendedReason?: string | null;
+  lastSeenAt?: Date;
 };
 
 /** How the learner said they like to learn (set during onboarding). One per user. */
@@ -32,6 +38,9 @@ export type LessonDoc = {
   level: string;
   /** { read, visual, story, quiz, practice } — see types/content.ts */
   content: unknown;
+  /** Hidden from learners when false. Missing means published. */
+  published?: boolean;
+  updatedAt?: Date;
 };
 
 export type ProgressDoc = {
@@ -137,4 +146,32 @@ export type FeedbackDoc = {
   status: "new" | "seen" | "done";
   createdAt: Date;
   updatedAt: Date;
+};
+
+/** App-wide switches the admin panel controls. A single document with _id "app". */
+export type SettingsDoc = {
+  _id: "app";
+  signupsOpen: boolean;
+  guestModeEnabled: boolean;
+  freeLessons: number;
+  startingNgn: number;
+  startingUsd: number;
+  /** e.g. 0.015 for 1.5% */
+  tradeFee: number;
+  hiddenSymbols: string[];
+  announcement: { active: boolean; text: string; tone: "info" | "success" | "warning"; link: string | null };
+  maintenance: { active: boolean; message: string };
+  updatedAt: Date;
+  updatedBy: string | null;
+};
+
+/** Every change made in the admin panel. */
+export type AuditDoc = {
+  _id: string;
+  adminId: string;
+  adminName: string;
+  action: string;
+  target: string | null;
+  details: Record<string, unknown> | null;
+  createdAt: Date;
 };

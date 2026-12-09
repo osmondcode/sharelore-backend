@@ -10,10 +10,12 @@ export const lessonsRouter = Router();
 lessonsRouter.use(requireAuth);
 
 const PASS_MARK = 60;
+/** Lessons an admin has unpublished are hidden from learners. */
+export const PUBLISHED = { published: { $ne: false } } as const;
 
 async function findLesson(slug: string) {
   const { lessons } = await collections();
-  const lesson = await lessons.findOne({ slug });
+  const lesson = await lessons.findOne({ slug, ...PUBLISHED });
   if (!lesson) throw new HttpError(404, "Lesson not found.");
   return { ...lesson, content: lesson.content as LessonContent };
 }
@@ -46,14 +48,14 @@ lessonsRouter.get("/", async (_req, res) => {
   const userId = userIdOf(res);
   const { lessons, progress } = await collections();
   const [all, mine] = await Promise.all([
-    lessons.find({}, { projection: { content: 0 } }).sort({ position: 1 }).toArray(),
+    lessons.find(PUBLISHED, { projection: { content: 0 } }).sort({ position: 1 }).toArray(),
     progress.find({ userId }).toArray(),
   ]);
   const byLesson = new Map(mine.map((p) => [p.lessonId, p]));
   res.json({
-    lessons: all.map((l) => ({
+    lessons: all.map((l, i) => ({
       slug: l.slug,
-      order: l.position,
+      order: i + 1,
       title: l.title,
       summary: l.summary,
       minutes: l.minutes,
@@ -72,14 +74,14 @@ lessonsRouter.get("/:slug", async (req, res) => {
   const [ranking, mine, siblings] = await Promise.all([
     rankFormats(userId),
     progress.findOne({ userId, lessonId: lesson._id }),
-    lessons.find({}, { projection: { slug: 1, title: 1, _id: 0 } }).sort({ position: 1 }).toArray(),
+    lessons.find(PUBLISHED, { projection: { slug: 1, title: 1, _id: 0 } }).sort({ position: 1 }).toArray(),
   ]);
   const index = siblings.findIndex((s) => s.slug === lesson.slug);
 
   res.json({
     lesson: {
       slug: lesson.slug,
-      order: lesson.position,
+      order: index + 1,
       title: lesson.title,
       summary: lesson.summary,
       minutes: lesson.minutes,
