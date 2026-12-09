@@ -53,9 +53,9 @@ async function main() {
   await call("POST", "/practice/buy", { symbol: market.assets[0].symbol, amount: 10 }, 401);
   check("Guests can't trade", true);
 
-  await call("POST", "/feedback", { kind: "suggestion", message: "Smoke test: please add more lessons", email: "" }, 201);
+  await call("POST", "/feedback", { kind: "suggestion", message: "Smoke test: please add more lessons" }, 401);
   await call("POST", "/feedback", { kind: "review", rating: 5 }, 401);
-  check("Guests can send suggestions but can't rate", true);
+  check("Guests can't send feedback", true);
 
   const signup = await call("POST", "/auth/signup", { name: "Smoke Test", email, password: "password123" }, 201);
   token = signup.token;

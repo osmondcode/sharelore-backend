@@ -9,7 +9,7 @@ import { audit } from "../services/audit";
 /**
  * Ratings, reviews, suggestions and problem reports.
  *  - Signed-in users can rate (1–5) with an optional review; one review each, editable.
- *  - Anyone, guests included, can send a suggestion or report a problem.
+ *  - Signed-in users can also send suggestions and report problems. Guests can't send feedback.
  *  - Emails listed in ADMIN_EMAILS can read everything at GET /api/feedback/admin.
  */
 export const feedbackRouter = Router();
@@ -37,8 +37,10 @@ feedbackRouter.post("/", optionalAuth, async (req, res) => {
   const user = userId ? await users.findOne({ _id: userId }) : null;
   const now = new Date();
 
+  // Ratings, ideas and problem reports all need an account (keeps out spam and fake reviews).
+  if (!user) throw new HttpError(401, "Create a free account or log in to send feedback.");
+
   if (req.body?.kind === "review") {
-    if (!user) throw new HttpError(401, "Create a free account to rate Sharelore.");
     const body = reviewSchema.parse(req.body);
     await feedback.updateOne(
       { userId: user._id, kind: "review" },
@@ -64,9 +66,9 @@ feedbackRouter.post("/", optionalAuth, async (req, res) => {
   const doc: FeedbackDoc = {
     _id: newId(),
     kind: body.kind,
-    userId: user?._id ?? null,
-    name: user?.name ?? null,
-    email: user?.email ?? (body.email || null),
+    userId: user._id,
+    name: user.name,
+    email: user.email,
     rating: null,
     message: body.message,
     category: body.category || null,
