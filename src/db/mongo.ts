@@ -95,6 +95,8 @@ async function ensureIndexes(db: Db) {
     db.collection("feedback").createIndex({ kind: 1, createdAt: -1 }),
     db.collection("feedback").createIndex({ userId: 1, kind: 1 }),
     db.collection("admin_audit").createIndex({ createdAt: -1 }),
+    // Admin log entries (which can include a user's name and email) are deleted after 12 months (see the Privacy Policy).
+    db.collection("admin_audit").createIndex({ createdAt: 1 }, { expireAfterSeconds: 365 * 24 * 60 * 60 }),
     db.collection("daily_attempts").createIndex({ userId: 1, day: 1 }, { unique: true }),
     db.collection("daily_attempts").createIndex({ day: 1 }),
     db.collection("push_subscriptions").createIndex({ userId: 1 }),
