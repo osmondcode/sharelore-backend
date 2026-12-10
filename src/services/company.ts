@@ -2,7 +2,7 @@ import { MARKET, findAsset } from "../data/market";
 import { publicTrade } from "../db/models";
 import { collections } from "../db/mongo";
 import { HttpError } from "../lib/errors";
-import { getOrCreateWallet } from "./practice";
+import { getOrCreateWallet, seedOf } from "./practice";
 import { fxAt, priceSeries } from "./simulation";
 
 const HISTORY_DAYS = 730; // two simulated years
@@ -10,7 +10,7 @@ const HISTORY_DAYS = 730; // two simulated years
 /** Everything the company page needs: details, price history, dividends and the learner's own position. */
 export async function companyDetail(userId: string, symbol: string) {
   const wallet = await getOrCreateWallet(userId);
-  const view = companyView(symbol, wallet._id, wallet.simDay);
+  const view = companyView(symbol, seedOf(wallet), wallet.simDay);
   const { asset, price } = view;
 
   const { holdings, trades: tradeDocs } = await collections();

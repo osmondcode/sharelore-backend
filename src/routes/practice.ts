@@ -4,7 +4,7 @@ import { MARKET } from "../data/market";
 import { requireAuth, userIdOf } from "../middleware/auth";
 import { HttpError } from "../lib/errors";
 import { companyDetail } from "../services/company";
-import { advance, buy, convert, reset, sell, snapshot } from "../services/practice";
+import { advance, buy, convert, reset, rewind, sell, snapshot } from "../services/practice";
 import { PIN_PATTERN, hasPin, setPin, verifyPin } from "../services/pin";
 
 export const practiceRouter = Router();
@@ -82,6 +82,13 @@ practiceRouter.post("/pin/verify", async (req, res) => {
 export const START_AFRESH_PHRASE = "start afresh";
 
 /** Step 2 of "Start afresh": PIN again plus the typed phrase, then wipe and restart. */
+// Restart the time machine only: shares, cash and history stay. No PIN needed, nothing is lost.
+practiceRouter.post("/rewind", async (_req, res) => {
+  const userId = userIdOf(res);
+  const result = await rewind(userId);
+  res.json({ result, state: await state(userId) });
+});
+
 practiceRouter.post("/reset", async (req, res) => {
   const body = z.object({ pin, confirmText: z.string() }).parse(req.body);
   const userId = userIdOf(res);

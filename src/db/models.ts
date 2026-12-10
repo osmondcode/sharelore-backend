@@ -74,6 +74,10 @@ export type WalletDoc = {
   ngnBalance: number;
   usdBalance: number;
   simDay: number;
+  /** How many times the time machine was restarted. Each restart gets its own made-up future. Missing = 0. */
+  timeline?: number;
+  /** Total simulated days lived through across all restarts. Never goes back, so dividends can't be collected twice. Missing = simDay. */
+  elapsedDays?: number;
   /** What the wallet was worth (in naira) when it was created; gains are measured from this */
   startingValueNgn: number;
   createdAt: Date;
@@ -102,6 +106,8 @@ export type TradeDoc = {
   fxRate: number | null;
   note: string | null;
   simDay: number;
+  /** Which time-machine run this happened in (0 = the first). Missing = 0. */
+  timeline?: number;
   createdAt: Date;
 };
 

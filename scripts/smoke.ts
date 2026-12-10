@@ -97,6 +97,20 @@ async function main() {
   check("Time machine pays a dividend", adv.result.dividends.length > 0);
   const company = await call("GET", "/practice/companies/ZENITHBANK");
   check("Company page has history and your shares", company.history.length > 300 && company.position);
+  const before = (await call("GET", "/practice")) as any;
+  const rew = await call("POST", "/practice/rewind", {});
+  const zen = rew.state.holdings.find((h: any) => h.symbol === "ZENITHBANK");
+  check(
+    "Restarting the time machine keeps shares, cash and history",
+    rew.state.wallet.simDay === 0 && rew.state.wallet.timeline === 1 && zen?.quantity === before.holdings.find((h: any) => h.symbol === "ZENITHBANK").quantity &&
+      rew.state.wallet.ngnBalance === before.wallet.ngnBalance && rew.state.wallet.tradeCount === before.wallet.tradeCount,
+  );
+  await call("POST", "/practice/rewind", {}, 400);
+  check("Can't restart when already on day 0", true);
+  const afterRewind = await call("POST", "/practice/advance", { days: 90 });
+  check("Restarting can't pay the same dividend twice", afterRewind.result.dividends.length === 0);
+  const next = await call("POST", "/practice/advance", { days: 91 });
+  check("Next quarter's dividend still arrives", next.result.dividends.length > 0);
   const sold = await call("POST", "/practice/sell", { symbol: "ZENITHBANK" });
   check("Sell everything", sold.result.received > 0);
   state = await call("POST", "/practice/reset", { pin: "1357", confirmText: "start afresh" });

@@ -10,8 +10,13 @@ const round = (n: number, dp = 2) => Math.round(n * 10 ** dp) / 10 ** dp;
 const symbolOf = (c: Currency) => (c === "USD" ? "$" : "₦");
 const balanceKey = (c: Currency) => (c === "USD" ? "usdBalance" : "ngnBalance");
 
-/** The wallet id seeds the simulation, so each learner gets their own market story. */
-const seedOf = (wallet: WalletDoc) => wallet._id;
+/**
+ * The wallet id seeds the simulation, so each learner gets their own market story.
+ * Restarting the time machine moves to a new timeline: same wallet, a new made-up future.
+ */
+export const seedOf = (wallet: WalletDoc) => (wallet.timeline ? `${wallet._id}:t${wallet.timeline}` : wallet._id);
+const timelineOf = (wallet: WalletDoc) => wallet.timeline ?? 0;
+const elapsedOf = (wallet: WalletDoc) => wallet.elapsedDays ?? wallet.simDay;
 
 
 type NewTrade = Omit<TradeDoc, "_id" | "createdAt" | "fee" | "symbol" | "price" | "quantity" | "fxRate" | "note"> &
@@ -144,6 +149,7 @@ export async function snapshot(userId: string) {
       ngnBalance: wallet.ngnBalance,
       usdBalance: wallet.usdBalance,
       simDay: wallet.simDay,
+      timeline: timelineOf(wallet),
       startingNgn: settings.startingNgn,
       startingUsd: settings.startingUsd,
       startingValueNgn: wallet.startingValueNgn,
@@ -252,6 +258,7 @@ export async function buy(userId: string, symbol: string, amount: number) {
     price,
     quantity,
     simDay: wallet.simDay,
+    timeline: timelineOf(wallet),
   });
 
   return { symbol: asset.symbol, quantity, price, fee, invested: amount - fee, currency: asset.currency };
@@ -293,6 +300,7 @@ export async function sell(userId: string, symbol: string, quantity?: number) {
     price,
     quantity: qty,
     simDay: wallet.simDay,
+    timeline: timelineOf(wallet),
   });
 
   return { symbol: asset.symbol, quantity: qty, price, fee, received: gross - fee, currency: asset.currency };
@@ -306,10 +314,13 @@ export async function advance(userId: string, days: number) {
   const owned = await holdings.find({ walletId: wallet._id }).toArray();
   const fromDay = wallet.simDay;
   const toDay = fromDay + days;
+  // Dividends follow the total days lived (not the day number), so restarting the clock can't pay them twice.
+  const elapsed = elapsedOf(wallet);
 
   const dividends: { symbol: string; day: number; gross: number; tax: number; net: number; currency: Currency }[] = [];
-  for (let day = fromDay + 1; day <= toDay; day++) {
-    if (day % MARKET.dividendEveryDays !== 0) continue;
+  for (let step = 1; step <= days; step++) {
+    if ((elapsed + step) % MARKET.dividendEveryDays !== 0) continue;
+    const day = fromDay + step;
     for (const h of owned) {
       const asset = requireAsset(h.symbol);
       if (asset.dividendYield <= 0 || h.quantity <= EPSILON) continue;
@@ -325,7 +336,7 @@ export async function advance(userId: string, days: number) {
   // Only move forward from the day we read, so two quick taps don't skip twice.
   const res = await wallets.updateOne(
     { _id: wallet._id, simDay: fromDay },
-    { $set: { simDay: toDay }, $inc: { usdBalance: netUsd, ngnBalance: netNgn } },
+    { $set: { simDay: toDay, elapsedDays: elapsed + days }, $inc: { usdBalance: netUsd, ngnBalance: netNgn } },
   );
   if (res.modifiedCount === 0) throw new HttpError(409, "Time already moved on. Please refresh.");
 
@@ -338,6 +349,7 @@ export async function advance(userId: string, days: number) {
       amount: d.net,
       fee: d.tax,
       simDay: d.day,
+      timeline: timelineOf(wallet),
       note: `${symbolOf(d.currency)}${round(d.gross, 4)} dividend minus ${Math.round(
         MARKET.withholding[d.currency] * 100,
       )}% withholding tax`,
@@ -345,6 +357,22 @@ export async function advance(userId: string, days: number) {
   }
 
   return { fromDay, toDay, dividends };
+}
+
+/**
+ * Restart the time machine: the clock goes back to day 0 on a new made-up future.
+ * Shares, cash, history and progress all stay. Only "Start afresh" wipes those.
+ */
+export async function rewind(userId: string) {
+  const wallet = await getOrCreateWallet(userId);
+  if (wallet.simDay === 0) throw new HttpError(400, "You're already on day 0.");
+  const { wallets } = await collections();
+  const res = await wallets.updateOne(
+    { _id: wallet._id, simDay: wallet.simDay },
+    { $set: { simDay: 0, timeline: timelineOf(wallet) + 1, elapsedDays: elapsedOf(wallet) } },
+  );
+  if (res.modifiedCount === 0) throw new HttpError(409, "Time already moved on. Please refresh.");
+  return { fromDay: wallet.simDay, timeline: timelineOf(wallet) + 1 };
 }
 
 /**
