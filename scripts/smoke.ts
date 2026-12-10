@@ -89,9 +89,13 @@ async function main() {
   check("Wrong PIN blocks a conversion", true);
   const conv = await call("POST", "/practice/convert", { direction: "NGN_TO_USD", amount: 10000, pin: "1357" });
   check("Convert ₦10,000 to dollars", conv.result.received > 0);
-  await call("POST", "/practice/buy", { symbol: "MSFT", amount: 1_000_000 }, 400);
+  await call("POST", "/practice/buy", { symbol: "ZENITHBANK", amount: 1000 }, 400);
+  check("Buying needs the PIN", true);
+  await call("POST", "/practice/buy", { symbol: "ZENITHBANK", amount: 1000, pin: "0000" }, 403);
+  check("Wrong PIN blocks a purchase", true);
+  await call("POST", "/practice/buy", { symbol: "MSFT", amount: 1_000_000, pin: "1357" }, 400);
   check("Can't spend more than you have", true);
-  const bought = await call("POST", "/practice/buy", { symbol: "ZENITHBANK", amount: 20000 });
+  const bought = await call("POST", "/practice/buy", { symbol: "ZENITHBANK", amount: 20000, pin: "1357" });
   check("Buy Zenith Bank", bought.result.quantity > 0);
   const adv = await call("POST", "/practice/advance", { days: 91 });
   check("Time machine pays a dividend", adv.result.dividends.length > 0);
@@ -111,7 +115,9 @@ async function main() {
   check("Restarting can't pay the same dividend twice", afterRewind.result.dividends.length === 0);
   const next = await call("POST", "/practice/advance", { days: 91 });
   check("Next quarter's dividend still arrives", next.result.dividends.length > 0);
-  const sold = await call("POST", "/practice/sell", { symbol: "ZENITHBANK" });
+  await call("POST", "/practice/sell", { symbol: "ZENITHBANK", pin: "0000" }, 403);
+  check("Wrong PIN blocks a sale", true);
+  const sold = await call("POST", "/practice/sell", { symbol: "ZENITHBANK", pin: "1357" });
   check("Sell everything", sold.result.received > 0);
   state = await call("POST", "/practice/reset", { pin: "1357", confirmText: "start afresh" });
   check("Start afresh resets the wallet", state.state.wallet.tradeCount === 0);

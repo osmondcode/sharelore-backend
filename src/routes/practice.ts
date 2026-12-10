@@ -24,10 +24,11 @@ practiceRouter.get("/", async (_req, res) => {
 
 /** One company: details, two years of price history, past dividends and your position. */
 practiceRouter.get("/companies/:symbol", async (req, res) => {
-  res.json(await companyDetail(userIdOf(res), req.params.symbol));
+  const userId = userIdOf(res);
+  res.json({ ...(await companyDetail(userId, req.params.symbol)), hasPin: await hasPin(userId) });
 });
 
-/** Converting money needs the transaction PIN. */
+/** Converting, buying and selling all need the transaction PIN. */
 practiceRouter.post("/convert", async (req, res) => {
   const body = z
     .object({ direction: z.enum(["NGN_TO_USD", "USD_TO_NGN"]), amount: positive, pin })
@@ -39,15 +40,17 @@ practiceRouter.post("/convert", async (req, res) => {
 });
 
 practiceRouter.post("/buy", async (req, res) => {
-  const body = z.object({ symbol: z.string().min(1), amount: positive }).parse(req.body);
+  const body = z.object({ symbol: z.string().min(1), amount: positive, pin }).parse(req.body);
   const userId = userIdOf(res);
+  await verifyPin(userId, body.pin);
   const result = await buy(userId, body.symbol, body.amount);
   res.json({ result, state: await state(userId) });
 });
 
 practiceRouter.post("/sell", async (req, res) => {
-  const body = z.object({ symbol: z.string().min(1), quantity: positive.optional() }).parse(req.body);
+  const body = z.object({ symbol: z.string().min(1), quantity: positive.optional(), pin }).parse(req.body);
   const userId = userIdOf(res);
+  await verifyPin(userId, body.pin);
   const result = await sell(userId, body.symbol, body.quantity);
   res.json({ result, state: await state(userId) });
 });
