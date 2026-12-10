@@ -111,6 +111,17 @@ async function main() {
   check("Rating and review saved, and editing replaces it", mine.review.rating === 5);
   await call("POST", "/feedback", { kind: "problem", message: "Smoke test problem report", category: "Lessons" }, 201);
   await call("GET", "/feedback/admin", undefined, 403);
+  const daily = await call("GET", "/daily");
+  check("Daily quiz has 5 questions with answers hidden", daily.questions.length === 5 && daily.questions.every((q: any) => q.answer === undefined));
+  const done = await call("POST", "/daily/submit", { answers: [0, 0, 0, 0, 0] });
+  check("Finishing the daily quiz starts a streak", done.streak.current >= 1 && done.streak.doneToday);
+  await call("POST", "/daily/submit", { answers: [0, 0, 0, 0, 0] }, 409);
+  const again = await call("GET", "/daily");
+  check("Same day: quiz is marked done and answers are shown", again.result !== null && again.questions[0].answer !== undefined);
+  await call("GET", "/push/key");
+  await call("GET", "/push/status");
+  await call("GET", "/cron/daily-reminder", undefined, 401);
+  check("Reminder settings load; the reminder job needs its secret", true);
   await call("GET", "/admin/overview", undefined, 403);
   const publicSettings = await call("GET", "/settings");
   check("Admin panel is locked to admins; public settings load", typeof publicSettings.signupsOpen === "boolean");

@@ -15,6 +15,10 @@ export type UserDoc = {
   suspended?: boolean;
   suspendedReason?: string | null;
   lastSeenAt?: Date;
+  /** IANA time zone from their device (e.g. Africa/Lagos), so "today" means their today */
+  timezone?: string;
+  /** Daily reminder notifications */
+  reminders?: { enabled: boolean };
 };
 
 /** How the learner said they like to learn (set during onboarding). One per user. */
@@ -174,4 +178,38 @@ export type AuditDoc = {
   target: string | null;
   details: Record<string, unknown> | null;
   createdAt: Date;
+};
+
+/** One row per user: their daily-quiz streak. _id is the userId. */
+export type StreakDoc = {
+  _id: string;
+  current: number;
+  longest: number;
+  /** YYYY-MM-DD (in the user's time zone) of the last daily quiz they finished */
+  lastDay: string | null;
+  totalDays: number;
+  updatedAt: Date;
+};
+
+/** A finished daily quiz. One per user per day. */
+export type DailyAttemptDoc = {
+  _id: string;
+  userId: string;
+  day: string;
+  score: number;
+  correct: number;
+  total: number;
+  createdAt: Date;
+};
+
+/** A browser/phone that agreed to receive push notifications. _id is a hash of the endpoint. */
+export type PushSubDoc = {
+  _id: string;
+  userId: string;
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  userAgent: string | null;
+  createdAt: Date;
+  /** Day (user's time zone) we last sent a reminder, so one is sent at most once a day */
+  lastReminderDay?: string | null;
 };

@@ -60,6 +60,13 @@ Open `/admin` in the frontend while logged in as an admin. Admins are the emails
 
 `npm run set-password -- you@example.com "new password"` sets a new password for that account and makes it an admin. It uses `MONGODB_URI` from `.env`, so it changes the database that points at (your Atlas database).
 
+## Daily quiz, streaks and reminders
+
+- `/api/daily` gives 5 questions a day (the same for everyone on the same date), mixed from every lesson's quiz and `src/data/dailyBank.ts`. Finishing it, at any score, adds a day to the learner's streak. "Today" is the learner's own day, from their device's time zone.
+- The streak flame changes colour and animation every 15 days in a row (Ember → Blaze → Blue → Violet → Emerald → Gold → Legend).
+- Reminders use Web Push. `vercel.json` runs `/api/cron/daily-reminder` once a day at 17:00 UTC (6 pm in Lagos). It only notifies people who haven't done that day's quiz, and never more than once a day. Vercel's free plan allows one cron run a day.
+- On iPhone, notifications only work after the learner adds Sharelore to their Home Screen (iOS 16.4+).
+
 ## Editing lessons
 
 Edit lessons in the admin panel. Lessons in `backend/src/data/lessons.ts` are only the starting set:
@@ -109,6 +116,9 @@ All routes are under `/api`. Everything except auth and health needs `Authorizat
 | `CORS_ORIGIN` | Your frontend URL, e.g. `https://sharelore-learn.vercel.app` |
 | `NODE_ENV` | `production` |
 | `ADMIN_EMAILS` | Comma-separated emails that are always admins, e.g. `osmondcode@gmail.com` |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | Keys for reminder notifications (`npx web-push generate-vapid-keys`) |
+| `VAPID_SUBJECT` | `mailto:` + an email push services can contact |
+| `CRON_SECRET` | Long random string; Vercel sends it when it runs the daily reminder job |
 
 Then redeploy and check it with `npm run smoke -- https://your-backend.vercel.app` (it creates a test account and deletes it again).
 

@@ -21,6 +21,14 @@ export const config = {
     .split(",")
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean),
+  /** Web push (daily reminders). Generate with: npx web-push generate-vapid-keys */
+  vapid: {
+    publicKey: process.env.VAPID_PUBLIC_KEY ?? "",
+    privateKey: process.env.VAPID_PRIVATE_KEY ?? "",
+    subject: process.env.VAPID_SUBJECT ?? "mailto:support@sharelore.app",
+  },
+  /** Vercel sends this as a Bearer token when it runs the daily cron job */
+  cronSecret: process.env.CRON_SECRET ?? "",
   corsOrigins: (process.env.CORS_ORIGIN ?? "http://localhost:5747")
     .split(",")
     .map((o) => o.trim())

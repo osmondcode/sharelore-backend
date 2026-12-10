@@ -9,6 +9,9 @@ import type {
   FeedbackDoc,
   SettingsDoc,
   AuditDoc,
+  StreakDoc,
+  DailyAttemptDoc,
+  PushSubDoc,
   PreferenceDoc,
   ProgressDoc,
   RiskProfileDoc,
@@ -69,6 +72,9 @@ export async function collections() {
     feedback: db.collection<FeedbackDoc>("feedback"),
     settings: db.collection<SettingsDoc>("settings"),
     audit: db.collection<AuditDoc>("admin_audit"),
+    streaks: db.collection<StreakDoc>("streaks"),
+    daily: db.collection<DailyAttemptDoc>("daily_attempts"),
+    push: db.collection<PushSubDoc>("push_subscriptions"),
   };
 }
 
@@ -89,6 +95,10 @@ async function ensureIndexes(db: Db) {
     db.collection("feedback").createIndex({ kind: 1, createdAt: -1 }),
     db.collection("feedback").createIndex({ userId: 1, kind: 1 }),
     db.collection("admin_audit").createIndex({ createdAt: -1 }),
+    db.collection("daily_attempts").createIndex({ userId: 1, day: 1 }, { unique: true }),
+    db.collection("daily_attempts").createIndex({ day: 1 }),
+    db.collection("push_subscriptions").createIndex({ userId: 1 }),
+    db.collection("streaks").createIndex({ current: -1 }),
     db.collection("users").createIndex({ createdAt: -1 }),
   ]);
 }

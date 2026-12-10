@@ -16,6 +16,9 @@ export async function deleteAccount(userId: string) {
     c.risk.deleteMany({ userId }),
     c.pins.deleteMany({ userId }),
     c.feedback.deleteMany({ userId }),
+    c.streaks.deleteMany({ _id: userId }),
+    c.daily.deleteMany({ userId }),
+    c.push.deleteMany({ userId }),
   ]);
   await c.users.deleteOne({ _id: userId });
 }

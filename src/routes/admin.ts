@@ -9,6 +9,7 @@ import { HttpError } from "../lib/errors";
 import { requireAdmin, userIdOf } from "../middleware/auth";
 import { deleteAccount } from "../services/accounts";
 import { audit } from "../services/audit";
+import { DEFAULT_TIMEZONE, dayKey, viewStreak } from "../services/daily";
 import { reset as resetWallet } from "../services/practice";
 import { RISK_PROFILES, type RiskProfileKey } from "../data/risk";
 import { DEFAULT_SETTINGS, getSettings, saveSettings } from "../services/settings";
@@ -51,6 +52,9 @@ adminRouter.get("/overview", async (_req, res) => {
     reviews,
     unreadFeedback,
     completedEvents,
+    dailyToday,
+    reminderDevices,
+    topStreaks,
   ] = await Promise.all([
     c.users.countDocuments({}),
     c.users.countDocuments({ createdAt: { $gte: since7 } }),
@@ -67,7 +71,19 @@ adminRouter.get("/overview", async (_req, res) => {
     c.feedback.find({ kind: "review" }, { projection: { rating: 1 } }).toArray(),
     c.feedback.countDocuments({ status: "new" }),
     c.events.find({ action: "completed" }, { projection: { format: 1 } }).toArray(),
+    c.daily.countDocuments({ day: dayKey(DEFAULT_TIMEZONE) }),
+    c.push.countDocuments({}),
+    c.streaks.find({}).sort({ current: -1 }).limit(20).toArray(),
   ]);
+  // Streaks that are still alive (done today or yesterday), longest first.
+  const today = dayKey(DEFAULT_TIMEZONE);
+  const leaderIds = topStreaks.map((s) => s._id);
+  const leaderUsers = await c.users.find({ _id: { $in: leaderIds } }, { projection: { name: 1 } }).toArray();
+  const names = new Map(leaderUsers.map((u) => [u._id, u.name]));
+  const streakLeaders = topStreaks
+    .map((s) => ({ userId: s._id, name: names.get(s._id) ?? "Deleted user", current: viewStreak(s, today).current, longest: s.longest }))
+    .filter((s) => s.current > 0)
+    .slice(0, 5);
 
   // Sign-ups per day for the last 30 days (oldest first).
   const signups = Array.from({ length: 30 }, (_, i) => {
@@ -106,6 +122,7 @@ adminRouter.get("/overview", async (_req, res) => {
       formats,
     },
     practice: { wallets, trades },
+    daily: { doneToday: dailyToday, reminderDevices, streakLeaders },
     feedback: {
       unread: unreadFeedback,
       ratings: ratings.length,
